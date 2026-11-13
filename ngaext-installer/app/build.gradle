@@ -30,9 +30,6 @@ android {
         resources.excludes += ['META-INF/*', 'META-INF/**']
     }
 
-    androidResources {
-        noCompress += ['dex', 'so']
-    }
 }
 
 dependencies {

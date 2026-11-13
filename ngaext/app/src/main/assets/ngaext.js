@@ -364,6 +364,14 @@
     return b;
   }
 
+  function retryAllFailed() {
+    var cards = document.querySelectorAll('.ngaext-card');
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      if (c.querySelector('.ngaext-err') && c.__ngaextCtx) retry(c, c.__ngaextCtx);
+    }
+  }
+
   function showServiceNotice(detail) {
     if (serviceNoticeShown) return;
     serviceNoticeShown = true;
@@ -375,11 +383,16 @@
       box.innerHTML = '<div><b>无法检测到 disroot 内容。</b></div>' +
         '<div>请先确认 disroot 服务是否正常（可搜索 disroot 状态），或重装 NGA 和插件后重试。</div>' +
         '<div style="font-size:12px;opacity:.75;margin-top:4px;"></div>' +
-        '<button type="button">知道了</button>';
+        '<button type="button" data-ok>知道了</button>' +
+        '<button type="button" data-retry>重新解析失败项</button>';
       var d = box.querySelector('div[style]');
       if (d) d.textContent = detail || '';
-      box.querySelector('button').addEventListener('click', function () {
+      box.querySelector('[data-ok]').addEventListener('click', function () {
         if (box.parentNode) box.parentNode.removeChild(box);
+      });
+      box.querySelector('[data-retry]').addEventListener('click', function () {
+        if (box.parentNode) box.parentNode.removeChild(box);
+        retryAllFailed();
       });
       host.insertBefore(box, host.firstChild);
     } catch (e) {}
@@ -562,13 +575,15 @@
           showServiceNotice(errText);
         }
         if (ctx && ctx.url) {
+          card.__ngaextCtx = { url: ctx.url, pws: ctx.pws || [] };
           addAction(foot, '输入密码', function () { showPasswordInput(card, ctx); });
-          addAction(foot, '重试', function () { retry(card, ctx); });
+          addAction(foot, '重新解析', function () { retry(card, ctx); });
           addAction(foot, '打开原链', function () { openUrl(ctx.url); });
         }
         return;
       }
 
+      card.__ngaextCtx = null;
       var full = String(payload.text || '');
       if (full.length > TEXT_CAP) full = full.substring(0, TEXT_CAP) + '\n\n…（内容过长，已截断）';
       tag.textContent = '已本地解密';
@@ -639,6 +654,7 @@
   }
 
   function retry(card, ctx) {
+    card.__ngaextCtx = null;
     var main = card.querySelector('.ngaext-main');
     var tag = card.querySelector('.ngaext-tag');
     var foot = card.querySelector('.ngaext-foot');

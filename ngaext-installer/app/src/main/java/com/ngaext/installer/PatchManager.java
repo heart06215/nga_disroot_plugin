@@ -235,6 +235,47 @@ public final class PatchManager {
         }
         return out;
     }
+    /** 校验补丁包仍然是同一个 NGA（包名/版本不变），并统计结构差异 */
+    static void verifyOutput(Context ctx, File original, File patched, Callback cb) throws Exception {
+        PackageInfo a = ctx.getPackageManager().getPackageArchiveInfo(original.getAbsolutePath(), 0);
+        PackageInfo b = ctx.getPackageManager().getPackageArchiveInfo(patched.getAbsolutePath(), 0);
+        String an = a == null || a.versionName == null ? "" : a.versionName;
+        String bn = b == null || b.versionName == null ? "" : b.versionName;
+        if (a == null || b == null
+                || !a.packageName.equals(b.packageName)
+                || a.versionCode != b.versionCode
+                || !an.equals(bn)) {
+            throw new IllegalStateException("补丁包的包名/版本与原 NGA 不一致，已停止安装");
+        }
+
+        java.util.HashSet<String> before = new java.util.HashSet<>();
+        java.util.HashSet<String> after = new java.util.HashSet<>();
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(original)) {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
+            while (en.hasMoreElements()) before.add(en.nextElement().getName());
+        }
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(patched)) {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
+            while (en.hasMoreElements()) after.add(en.nextElement().getName());
+        }
+        int missing = 0, added = 0;
+        for (String n : before) {
+            if (n.startsWith("META-INF/") || n.equals("AndroidManifest.xml")
+                    || n.startsWith("classes") || n.startsWith("assets/lspatch/")) continue;
+            if (!after.contains(n)) missing++;
+        }
+        for (String n : after) {
+            if (n.startsWith("META-INF/") || n.equals("AndroidManifest.xml")
+                    || n.startsWith("classes") || n.startsWith("assets/lspatch/")) continue;
+            if (!before.contains(n)) added++;
+        }
+        cb.onLog("结构校验：原包条目 " + before.size() + "，补丁包条目 " + after.size()
+                + "，缺失 " + missing + "，新增 " + added);
+        if (missing > 0 || added > 0) {
+            cb.onLog("结构校验提示：存在非插件资源差异，请留意");
+        }
+    }
+
     private static void alignEntry(long offset, String name, java.util.zip.ZipEntry entry) {
         int align = name.endsWith(".so") ? 4096 : name.equals("resources.arsc") ? 4 : 1;
         if (align <= 1) return;
@@ -287,6 +328,7 @@ public final class PatchManager {
                     try {
                         cb.onLog("检测到已安装改版，替换模块并重签（保留登录）…");
                         File updated = updatePatchedModule(ctx, installed, module, outDir);
+                        verifyOutput(ctx, installed, updated, cb);
                         cb.onLog("生成成功: " + updated.getName() + " ("
                                 + (updated.length() / 1024 / 1024) + " MB)");
                         cb.onDone(updated);
@@ -371,6 +413,7 @@ public final class PatchManager {
                     Log.w(TAG, "align full patch failed", t);
                     cb.onLog("对齐修正失败，继续使用 LSPatch 原始输出");
                 }
+                verifyOutput(ctx, installed, result, cb);
                 new File(ctx.getCacheDir(), "base.apk").delete();
                 new File(ctx.getCacheDir(), "base_norm.apk").delete();
                 if (!src.equals(installed)) {
