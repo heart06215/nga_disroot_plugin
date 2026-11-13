@@ -30,6 +30,7 @@ public class MainActivity extends Activity {
     private boolean oneClickPending;
     private File pendingInstall;
     private int uninstallPolls;
+    private boolean installLaunched;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -149,6 +150,28 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!installLaunched) return;
+        installLaunched = false;
+        if (isTargetInstalled()) {
+            try {
+                long last = getPackageManager()
+                        .getPackageInfo(PatchManager.TARGET, 0).lastUpdateTime;
+                if (patched != null && last >= patched.lastModified()) {
+                    status.setText("安装完成，打开 NGA 即可使用插件");
+                } else {
+                    status.setText("安装未完成，可点“安装补丁包”重试");
+                }
+            } catch (Throwable t) {
+                status.setText("安装未完成，可点“安装补丁包”重试");
+            }
+        } else {
+            status.setText("NGA 尚未安装，可点“安装补丁包”完成");
         }
     }
 
@@ -306,6 +329,7 @@ public class MainActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(uri, "application/vnd.android.package-archive");
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            installLaunched = true;
             startActivity(i);
             status.setText("在系统弹窗中确认安装；如果提示签名不同，请先点②卸载再安装");
         } catch (Throwable t) {

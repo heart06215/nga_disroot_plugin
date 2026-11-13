@@ -16,6 +16,9 @@ ngaext/local.properties
 # third-party binaries (put them here manually)
 tools/lspatch.jar
 
+# node test deps
+node_modules/
+
 # IDE
 .idea/
 .vscode/

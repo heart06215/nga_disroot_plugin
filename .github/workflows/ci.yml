@@ -30,6 +30,9 @@ jobs:
       - name: Build Xposed module
         run: gradle -p ngaext assembleDebug --no-daemon
 
+      - name: Run Java unit tests
+        run: gradle -p ngaext testDebugUnitTest --no-daemon
+
       - name: Build installer
         run: gradle -p ngaext-installer assembleDebug --no-daemon
 
@@ -38,6 +41,9 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Install JS test dependencies
+        run: npm install --no-audit --no-fund
+
       - name: Check injected JavaScript syntax
         run: |
           node --check ngaext/app/src/main/assets/ngaext.js
@@ -45,3 +51,6 @@ jobs:
 
       - name: Run JS crypto/detection tests
         run: node tests/js_core.mjs
+
+      - name: Run NGA DOM fixture tests
+        run: node tests/dom_fixtures.mjs

@@ -1,0 +1,11 @@
+{
+  "name": "ngaext-tests",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "linkedom": "^0.18.11"
+  },
+  "scripts": {
+    "test:js": "node tests/js_core.mjs && node tests/dom_fixtures.mjs"
+  }
+}

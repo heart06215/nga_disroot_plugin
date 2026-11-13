@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform/build tools
+        run: sdkmanager 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Inject install signing material
+        env:
+          DEFAULT_BKS_BASE64: ${{ secrets.DEFAULT_BKS_BASE64 }}
+        run: |
+          if [ -z "$DEFAULT_BKS_BASE64" ]; then
+            echo "::error::缺少仓库 Secret DEFAULT_BKS_BASE64（default.bks 的 base64）"
+            exit 1
+          fi
+          mkdir -p ngaext-installer/app/src/main/assets
+          echo "$DEFAULT_BKS_BASE64" | base64 -d > ngaext-installer/app/src/main/assets/default.bks
+
+      - name: Build module
+        run: gradle -p ngaext assembleDebug --no-daemon
+
+      - name: Run unit tests
+        run: gradle -p ngaext testDebugUnitTest --no-daemon
+
+      - name: Build one-click installer
+        run: gradle -p ngaext-installer assembleDebug --no-daemon
+
+      - name: Prepare release files
+        run: |
+          mkdir -p release
+          cp ngaext-installer/app/build/outputs/apk/debug/app-debug.apk \
+             "release/NGAExt-OneClick-Installer-${GITHUB_REF_NAME}.apk"
+          cp ngaext/app/build/outputs/apk/debug/app-debug.apk \
+             "release/NGAExt-Module-${GITHUB_REF_NAME}.apk"
+          cd release
+          sha256sum *.apk > SHA256SUMS.txt
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.apk
+            release/SHA256SUMS.txt

@@ -474,6 +474,7 @@
         '<div style="font-size:12px;color:#8B7857;">GitHub 仓库</div>' +
         '<a class="ngaext-set-link" href="' + REPO_URL + '" target="_blank" rel="noopener">' + REPO_URL + '</a>' +
         '<div style="font-size:12px;color:#8B7857;">支持站点：bin.disroot.org / paste.disroot.org / paste.to</div>' +
+        '<div class="ngaext-settings-row"><span>解密缓存</span><span class="ngaext-cache-stat" style="font-size:12px;color:#8B7857;">读取中…</span></div>' +
         '<div class="ngaext-settings-row"><span>夜色模式</span><button class="ngaext-set-btn" data-dark type="button"></button></div>' +
         '<div class="ngaext-settings-row"><span>正文预览</span>' +
         '<button class="ngaext-set-btn" data-pv="800" type="button">800 字</button>' +
@@ -488,6 +489,26 @@
       document.body.appendChild(panel);
 
       var status = panel.querySelector('.ngaext-settings-status');
+      var cacheStat = panel.querySelector('.ngaext-cache-stat');
+      function fmtBytes(n) {
+        if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+        if (n >= 1024) return Math.round(n / 1024) + ' KB';
+        return n + ' B';
+      }
+      function refreshCacheStats() {
+        try {
+          if (!window[BRIDGE] || !window[BRIDGE].cacheStats) {
+            cacheStat.textContent = '当前模块不支持统计';
+            return;
+          }
+          var s = JSON.parse(window[BRIDGE].cacheStats());
+          cacheStat.textContent = '磁盘 ' + (s.files || 0) + ' 项 · ' + fmtBytes(s.bytes || 0)
+            + ' / 内存 ' + (s.mem || 0) + ' 项';
+        } catch (e) {
+          cacheStat.textContent = '读取失败';
+        }
+      }
+      refreshCacheStats();
       var darkBtn = panel.querySelector('[data-dark]');
       darkBtn.textContent = isDark() ? '已开启' : '已关闭';
       darkBtn.classList.toggle('on', isDark());
@@ -535,6 +556,7 @@
         try {
           if (window[BRIDGE] && window[BRIDGE].clearCache) window[BRIDGE].clearCache();
           cache = {};
+          refreshCacheStats();
           status.textContent = '解密缓存已清理。';
         } catch (e) { status.textContent = '清理失败，请重试。'; }
       });

@@ -51,6 +51,20 @@ public final class PbCrypto {
         int keyBits = Integer.parseInt(parts[3].trim());
         String compression = parts[7].replace("\"", "");
 
+        // 只接受 PrivateBin 常见范围，避免异常服务端参数把设备拖死
+        if (iterations < 1 || iterations > 1000000) {
+            throw new IllegalArgumentException("PBKDF2 迭代次数异常");
+        }
+        if (keyBits != 128 && keyBits != 192 && keyBits != 256) {
+            throw new IllegalArgumentException("AES 密钥长度异常");
+        }
+        if (iv.length < 8 || iv.length > 16) {
+            throw new IllegalArgumentException("AES-GCM IV 长度异常");
+        }
+        if (salt.length < 8 || salt.length > 64) {
+            throw new IllegalArgumentException("PBKDF2 salt 长度异常");
+        }
+
         byte[] keyBytes = pad32(base58(fragment));
         byte[] secret;
         if (password != null && password.length() > 0) {

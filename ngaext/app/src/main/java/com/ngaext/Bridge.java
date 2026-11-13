@@ -150,6 +150,21 @@ public class Bridge {
         DiskCache.clear(appContext());
     }
 
+    /** 设置面板显示缓存占用 */
+    @JavascriptInterface
+    public String cacheStats() {
+        try {
+            long[] d = DiskCache.stats(appContext());
+            JSONObject o = new JSONObject();
+            o.put("files", d[0]);
+            o.put("bytes", d[1]);
+            o.put("mem", MEM_CACHE.size());
+            return o.toString();
+        } catch (Throwable t) {
+            return "{\"files\":0,\"bytes\":0,\"mem\":0}";
+        }
+    }
+
     private static String[] parsePasswords(String raw) {
         if (raw == null || raw.length() == 0) return new String[]{""};
         String s = raw.trim();

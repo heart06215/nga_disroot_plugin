@@ -61,7 +61,7 @@ public final class PbClient {
         throw new IllegalArgumentException("解析失败");
     }
 
-    private static String[] normalize(String[] in) {
+    static String[] normalize(String[] in) {
         if (in == null || in.length == 0) return new String[]{""};
         java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
         // 先试无密码：大多数外链没有密码，可以避免为每条链接先跑多个 PBKDF2
@@ -70,6 +70,7 @@ public final class PbClient {
             if (s == null) continue;
             String v = s.trim();
             if (v.length() == 0) continue;
+            if (v.length() > 128) v = v.substring(0, 128);
             set.add(v);
             if (set.size() >= MAX_PASSWORDS) break;
         }
@@ -77,7 +78,7 @@ public final class PbClient {
     }
 
     /** base58 密钥长度不固定（前导零会多字符），按 32 字节解码结果精确筛选 */
-    private static int[] keyLengths(String fragment) {
+    static int[] keyLengths(String fragment) {
         int max = Math.min(fragment.length(), 46);
         java.util.LinkedHashSet<Integer> set = new java.util.LinkedHashSet<>();
         // PrivateBin 的密钥是 32 字节，base58 长度只可能是 43..46。

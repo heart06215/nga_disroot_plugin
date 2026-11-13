@@ -120,7 +120,9 @@ A：电脑版目前仅 Windows。手动方式（LSPosed）跨平台通用。
 
 需要 JDK 17、Android SDK、Gradle，以及 `tools/lspatch.jar`（从 [LSPatch Releases](https://github.com/LSPosed/LSPatch/releases) 下载）。
 
-手机安装器需要 `ngaext-installer/app/src/main/assets/default.bks`（与电脑端 LSPatch 默认签名密钥一致）。该密钥**不随仓库分发**；自行构建时请放入你自己的密钥，或从已构建的安装器 APK 中获取。仓库 CI 只验证编译和 JS 解密测试，不会上传任何签名密钥。
+手机安装器需要 `ngaext-installer/app/src/main/assets/default.bks`（与电脑端 LSPatch 默认签名密钥一致）。该密钥**不随仓库分发**；自行构建时请放入你自己的密钥。
+
+Release 工作流通过仓库 Secret `DEFAULT_BKS_BASE64`（`default.bks` 的 base64）注入签名材料；没有该 Secret 时发布任务会明确失败。普通 CI 只做编译和测试，不需要密钥。
 
 ```powershell
 # 模块（Xposed）

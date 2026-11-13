@@ -63,6 +63,25 @@ final class DiskCache {
         }
     }
 
+    /** 返回磁盘缓存 [文件数, 字节数] */
+    static long[] stats(Context ctx) {
+        long count = 0, bytes = 0;
+        try {
+            File d = new File(ctx.getCacheDir(), "ngaext");
+            File[] files = d.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile()) {
+                        count++;
+                        bytes += f.length();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return new long[]{count, bytes};
+    }
+
     /** 退出帖子时清空解密正文缓存 */
     static void clear(Context ctx) {
         if (ctx == null) return;
