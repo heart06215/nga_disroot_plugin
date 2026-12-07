@@ -7,8 +7,10 @@
   var MAX_CARDS = 600;
   var TEXT_CAP = 200000;
   var CONCURRENCY = 6;
-  var AUTO_RETRY_MAX = 2;
-  var AUTO_RETRY_DELAYS = [1500, 4000];
+  var AUTO_RETRY_TRANSIENT_MAX = 5;
+  var AUTO_RETRY_OTHER_MAX = 2;
+  var AUTO_RETRY_TRANSIENT_DELAYS = [1000, 2000, 4000, 8000, 12000];
+  var AUTO_RETRY_OTHER_DELAYS = [1500, 4000];
   var BRIDGE = 'NgaExtBridge';
   var STYLE_ID = 'ngaext-style-v7';
   // v2：旧版本默认暗色偏好不再沿用，新安装/未设置时默认白色
@@ -591,11 +593,14 @@
   }
 
   function scheduleAutoRetry(card, ctx, err) {
-    if (!ctx || !ctx.url || !isTransientError(err)) return false;
+    if (!ctx || !ctx.url) return false;
+    var transient = isTransientError(err);
+    var max = transient ? AUTO_RETRY_TRANSIENT_MAX : AUTO_RETRY_OTHER_MAX;
+    var delays = transient ? AUTO_RETRY_TRANSIENT_DELAYS : AUTO_RETRY_OTHER_DELAYS;
     var n = card.__ngaextAutoRetry || 0;
-    if (n >= AUTO_RETRY_MAX) return false;
+    if (n >= max) return false;
     card.__ngaextAutoRetry = n + 1;
-    var delay = AUTO_RETRY_DELAYS[Math.min(n, AUTO_RETRY_DELAYS.length - 1)];
+    var delay = delays[Math.min(n, delays.length - 1)];
     cancelAutoRetry(card);
     card.__ngaextAutoTimer = setTimeout(function () {
       card.__ngaextAutoTimer = null;
@@ -635,7 +640,8 @@
           addAction(foot, '打开原链', function () { openUrl(ctx.url); });
         }
         if (e) {
-          e.textContent = errText + (autoRetry ? '\n（网络异常，自动重试中…）' : '');
+          var attempt = card.__ngaextAutoRetry || 0;
+          e.textContent = errText + (autoRetry ? '\n（正在自动重试 ' + attempt + '…）' : '');
         }
         return;
       }
