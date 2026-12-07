@@ -7,6 +7,8 @@
   var MAX_CARDS = 600;
   var TEXT_CAP = 200000;
   var CONCURRENCY = 6;
+  var AUTO_RETRY_MAX = 2;
+  var AUTO_RETRY_DELAYS = [1500, 4000];
   var BRIDGE = 'NgaExtBridge';
   var STYLE_ID = 'ngaext-style-v7';
   // v2：旧版本默认暗色偏好不再沿用，新安装/未设置时默认白色
@@ -574,6 +576,35 @@
     } catch (e) {}
   }
 
+  function cancelAutoRetry(card) {
+    if (card && card.__ngaextAutoTimer) {
+      clearTimeout(card.__ngaextAutoTimer);
+      card.__ngaextAutoTimer = null;
+    }
+  }
+
+  function isTransientError(err) {
+    if (!err) return false;
+    // 密码错误、过期、格式不支持、密钥错误不自动重试
+    if (/密码|密钥|不支持|格式|不存在|已过期|expired|not found|deleted/i.test(err)) return false;
+    return /维护|PrivateBin|HTTP|Failed to connect|UnknownHost|连接|超时|timed out|Socket|timeout|network|502|503|504/i.test(err);
+  }
+
+  function scheduleAutoRetry(card, ctx, err) {
+    if (!ctx || !ctx.url || !isTransientError(err)) return false;
+    var n = card.__ngaextAutoRetry || 0;
+    if (n >= AUTO_RETRY_MAX) return false;
+    card.__ngaextAutoRetry = n + 1;
+    var delay = AUTO_RETRY_DELAYS[Math.min(n, AUTO_RETRY_DELAYS.length - 1)];
+    cancelAutoRetry(card);
+    card.__ngaextAutoTimer = setTimeout(function () {
+      card.__ngaextAutoTimer = null;
+      if (!card.parentNode) return;
+      retry(card, ctx, true);
+    }, delay);
+    return true;
+  }
+
   function fillCard(card, payload, ctx) {
     try {
       if (!card || !card.parentNode) return;
@@ -591,20 +622,26 @@
         main.innerHTML = '<div class="ngaext-err"></div>';
         var errText = (payload && payload.error) || '未知错误';
         var e = main.querySelector('.ngaext-err');
-        if (e) e.textContent = errText;
+        var autoRetry = false;
         src.textContent = '';
-        if (/PrivateBin|维护|HTTP|Failed to connect|UnknownHost|连接|超时/i.test(errText)) {
+        if (isTransientError(errText)) {
           showServiceNotice(errText);
         }
         if (ctx && ctx.url) {
           card.__ngaextCtx = { url: ctx.url, pws: ctx.pws || [] };
+          autoRetry = scheduleAutoRetry(card, ctx, errText);
           addAction(foot, '输入密码', function () { showPasswordInput(card, ctx); });
           addAction(foot, '重新解析', function () { retry(card, ctx); });
           addAction(foot, '打开原链', function () { openUrl(ctx.url); });
         }
+        if (e) {
+          e.textContent = errText + (autoRetry ? '\n（网络异常，自动重试中…）' : '');
+        }
         return;
       }
 
+      cancelAutoRetry(card);
+      card.__ngaextAutoRetry = 0;
       card.__ngaextCtx = null;
       var full = String(payload.text || '');
       if (full.length > TEXT_CAP) full = full.substring(0, TEXT_CAP) + '\n\n…（内容过长，已截断）';
@@ -675,7 +712,9 @@
     } catch (e) {}
   }
 
-  function retry(card, ctx) {
+  function retry(card, ctx, auto) {
+    cancelAutoRetry(card);
+    if (!auto) card.__ngaextAutoRetry = 0;
     card.__ngaextCtx = null;
     var main = card.querySelector('.ngaext-main');
     var tag = card.querySelector('.ngaext-tag');
@@ -884,12 +923,14 @@
     if (unit.querySelectorAll) {
       var cards = unit.querySelectorAll('.ngaext-card');
       for (var i = cards.length - 1; i >= 0; i--) {
+        cancelAutoRetry(cards[i]);
         if (cards[i].parentNode) cards[i].parentNode.removeChild(cards[i]);
       }
     }
     var n = unit.nextElementSibling;
     while (n && isCardNode(n)) {
       var next = n.nextElementSibling;
+      cancelAutoRetry(n);
       n.parentNode.removeChild(n);
       n = next;
     }
