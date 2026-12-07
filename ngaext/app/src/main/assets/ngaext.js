@@ -589,7 +589,7 @@
 
   function isTransientError(err) {
     if (!err) return false;
-    // 密码错误、过期、格式不支持、密钥错误不自动重试
+    // 用于决定重试次数/维护提示；所有有 URL 的失败都会自动重试
     if (/密码|密钥|不支持|格式|不存在|已过期|expired|not found|deleted/i.test(err)) return false;
     return /维护|PrivateBin|HTTP|Failed to connect|UnknownHost|连接|超时|timed out|Socket|timeout|network|502|503|504/i.test(err);
   }

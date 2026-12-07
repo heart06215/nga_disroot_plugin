@@ -75,8 +75,6 @@ public final class PatchManager {
     }
 
     private static final String MODULE_ENTRY = "assets/lspatch/modules/com.ngaext.apk";
-    // 调试开关：true 时跳过模块热替换，强制走完整 LSPatch 重打
-    private static final boolean FORCE_FULL_PATCH = false;
 
     static boolean hasModuleEntry(File apk) {
         try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(apk)) {
@@ -324,7 +322,7 @@ public final class PatchManager {
                 }
 
                 // 已装改版：只替换内嵌模块并用同一密钥重签，速度最快且保留登录状态
-                if (!FORCE_FULL_PATCH && hasModuleEntry(installed)) {
+                if (hasModuleEntry(installed)) {
                     try {
                         cb.onLog("检测到已安装改版，替换模块并重签（保留登录）…");
                         File updated = updatePatchedModule(ctx, installed, module, outDir);
