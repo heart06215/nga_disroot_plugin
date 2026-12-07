@@ -422,6 +422,8 @@
 
   function showPasswordInput(card, ctx) {
     try {
+      cancelAutoRetry(card);
+      card.__ngaextAutoRetry = 0;
       var main = card.querySelector('.ngaext-main');
       if (!main) return;
       var old = main.querySelector('.ngaext-pwbox');
