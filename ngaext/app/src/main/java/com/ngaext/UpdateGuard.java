@@ -31,8 +31,8 @@ public final class UpdateGuard {
 
     private UpdateGuard() {}
 
-    static void install(ClassLoader cl) {
-        if (!isLspatchBuild(cl)) {
+    static void install(ClassLoader cl, ApplicationInfo appInfo) {
+        if (!isLspatchBuild(cl, appInfo)) {
             XposedBridge.log(TAG + "official signature / LSPosed mode detected, UpdateGuard disabled");
             return;
         }
@@ -61,26 +61,24 @@ public final class UpdateGuard {
         }
     }
 
-    private static boolean isLspatchBuild(ClassLoader cl) {
-        try {
-            Object app = XposedHelpers.callStaticMethod(
-                    XposedHelpers.findClass("android.app.AndroidAppHelper", cl),
-                    "currentApplication");
-            if (app instanceof Context) {
-                ApplicationInfo ai = ((Context) app).getApplicationInfo();
-                if (ai != null && ai.sourceDir != null) {
-                    try (ZipFile z = new ZipFile(ai.sourceDir)) {
-                        if (z.getEntry("assets/lspatch/loader.dex") != null
-                                || z.getEntry("assets/lspatch/origin.apk") != null) {
-                            return true;
-                        }
+    private static boolean isLspatchBuild(ClassLoader cl, ApplicationInfo appInfo) {
+        if (appInfo != null) {
+            if (appInfo.sourceDir != null && appInfo.sourceDir.contains("/lspatch/")) {
+                return true;
+            }
+            if (appInfo.dataDir != null && new java.io.File(appInfo.dataDir, "cache/lspatch").exists()) {
+                return true;
+            }
+            if (appInfo.sourceDir != null) {
+                try (ZipFile z = new ZipFile(appInfo.sourceDir)) {
+                    if (z.getEntry("assets/lspatch/loader.dex") != null
+                            || z.getEntry("assets/lspatch/origin.apk") != null) {
+                        return true;
                     }
-                    return false;
+                } catch (Throwable ignored) {
                 }
             }
-        } catch (Throwable ignored) {
         }
-        // 取不到 Application 时保守不拦截，避免误伤 LSPosed 用户
         return false;
     }
 

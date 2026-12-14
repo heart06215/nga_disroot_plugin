@@ -89,38 +89,45 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("NGA 转译一键安装器");
-        title.setTextSize(21);
+        title.setTextSize(25);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         title.setTextColor(0xFF2F271C);
 
         envCard = new TextView(this);
-        envCard.setTextSize(12);
+        envCard.setTextSize(15);
+        envCard.setLineSpacing(6f, 1.15f);
         envCard.setTextColor(0xFF5C4B33);
         envCard.setBackgroundColor(0xFFF3E9D2);
-        envCard.setPadding(24, 20, 24, 20);
+        envCard.setPadding(28, 22, 28, 22);
         LinearLayout.LayoutParams envLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        envLp.setMargins(0, 14, 0, 14);
+        envLp.setMargins(0, 16, 0, 16);
 
         status = new TextView(this);
         status.setText("就绪：点下方按钮即可自动完成");
-        status.setTextSize(14);
+        status.setTextSize(16);
+        status.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         status.setTextColor(0xFF8A6A22);
-        status.setPadding(0, 4, 0, 14);
+        status.setPadding(0, 4, 0, 16);
 
         btnBuild = new Button(this);
         btnBuild.setText("一键安装 NGA 插件");
+        styleMainButton(btnBuild);
         btnBuild.setOnClickListener(v -> startPatch(true, null, null));
 
         btnHotUpdate = new Button(this);
         btnHotUpdate.setText("检查在线更新（60KB 模块热更）");
+        styleMainButton(btnHotUpdate);
         btnHotUpdate.setOnClickListener(v -> checkRemoteUpdate());
 
         btnPickApk = new Button(this);
         btnPickApk.setText("选择本地官方 APK 打补丁");
+        styleMainButton(btnPickApk);
         btnPickApk.setOnClickListener(v -> pickLocalApk());
 
         btnOpenNga = new Button(this);
         btnOpenNga.setText("打开 NGA");
+        styleMainButton(btnOpenNga);
         btnOpenNga.setVisibility(View.GONE);
         btnOpenNga.setOnClickListener(v -> openNga());
 
@@ -128,13 +135,16 @@ public class MainActivity extends Activity {
         fallbackRow.setOrientation(LinearLayout.HORIZONTAL);
         btnInstall = new Button(this);
         btnInstall.setText("安装已生成补丁");
+        styleSubButton(btnInstall);
         btnInstall.setEnabled(false);
         btnInstall.setOnClickListener(v -> installPatched());
         btnUninstall = new Button(this);
         btnUninstall.setText("卸载 NGA");
+        styleSubButton(btnUninstall);
         btnUninstall.setOnClickListener(v -> uninstallTarget());
         Button diag = new Button(this);
         diag.setText("复制诊断日志");
+        styleSubButton(diag);
         diag.setOnClickListener(v -> copyDiagnostics());
         LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         fallbackRow.addView(btnInstall, third);
@@ -147,9 +157,9 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         log = new TextView(this);
-        log.setTextSize(11);
+        log.setTextSize(13);
         log.setTextColor(0xFF5C4B33);
-        log.setPadding(0, 14, 0, 0);
+        log.setPadding(0, 16, 0, 0);
         scroll.addView(log);
 
         root.addView(title);
@@ -313,6 +323,18 @@ public class MainActivity extends Activity {
         append("--- 开始 ---");
         PatchService.setCallback(patchCallback);
         PatchService.start(this, customModule, localApkUri);
+    }
+
+    private static void styleMainButton(Button b) {
+        b.setTextSize(17);
+        b.setAllCaps(false);
+        b.setPadding(20, 24, 20, 24);
+    }
+
+    private static void styleSubButton(Button b) {
+        b.setTextSize(14);
+        b.setAllCaps(false);
+        b.setPadding(8, 20, 8, 20);
     }
 
     private void setBusy(boolean busy) {
