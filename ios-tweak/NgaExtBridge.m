@@ -1,9 +1,13 @@
 #import "NgaExtBridge.h"
 
 static NSString *const kNgaExtHandler = @"ngaext";
+static const NSUInteger kMaxResponseBytes = 8 * 1024 * 1024;
 
-@interface NgaExtBridge ()
-- (BOOL)isAllowedURL:(NSURL *)url;
+@interface NgaExtBridge () <NSURLSessionTaskDelegate>
+@property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSArray<NSString *> *> *taskExtraHosts;
+@property (nonatomic, strong) NSLock *lock;
+- (BOOL)isAllowedURL:(NSURL *)url extraHosts:(NSArray<NSString *> *)extraHosts;
 - (void)sendToWebView:(WKWebView *)webView cbId:(NSString *)cbId response:(NSDictionary *)response;
 @end
 
@@ -16,6 +20,19 @@ static NSString *const kNgaExtHandler = @"ngaext";
     return shared;
 }
 
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _taskExtraHosts = [NSMutableDictionary dictionary];
+        _lock = [[NSLock alloc] init];
+        NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
+        cfg.timeoutIntervalForRequest = 25.0;
+        cfg.timeoutIntervalForResource = 35.0;
+        _session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:nil];
+    }
+    return self;
+}
+
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![message.name isEqualToString:kNgaExtHandler]) return;
@@ -24,8 +41,9 @@ static NSString *const kNgaExtHandler = @"ngaext";
     NSString *urlString = body[@"url"];
     if (![cbId isKindOfClass:[NSString class]] || ![urlString isKindOfClass:[NSString class]]) return;
 
+    NSArray<NSString *> *extraHosts = [body[@"extraHosts"] isKindOfClass:[NSArray class]] ? body[@"extraHosts"] : @[];
     NSURL *url = [NSURL URLWithString:urlString];
-    if (![self isAllowedURL:url]) {
+    if (![self isAllowedURL:url extraHosts:extraHosts]) {
         [self sendToWebView:message.webView cbId:cbId response:@{@"ok": @NO, @"error": @"不支持的链接域名"}];
         return;
     }
@@ -40,52 +58,93 @@ static NSString *const kNgaExtHandler = @"ngaext";
         forHTTPHeaderField:@"User-Agent"];
 
     __weak NgaExtBridge *weakSelf = self;
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req
+    __weak WKWebView *weakWebView = message.webView;
+    __block NSURLSessionDataTask *task = nil;
+    task = [self.session dataTaskWithRequest:req
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             NgaExtBridge *strongSelf = weakSelf;
             if (!strongSelf) return;
+            if (task) {
+                [strongSelf.lock lock];
+                [strongSelf.taskExtraHosts removeObjectForKey:@(task.taskIdentifier)];
+                [strongSelf.lock unlock];
+            }
+            WKWebView *wv = weakWebView;
+            if (!wv) return;
             if (error) {
-                [strongSelf sendToWebView:message.webView cbId:cbId
+                [strongSelf sendToWebView:wv cbId:cbId
                            response:@{@"ok": @NO, @"error": error.localizedDescription ?: @"网络错误"}];
+                return;
+            }
+            if (response.URL && ![strongSelf isAllowedURL:response.URL extraHosts:extraHosts]) {
+                [strongSelf sendToWebView:wv cbId:cbId
+                           response:@{@"ok": @NO, @"error": @"重定向目标不在信任域名白名单内"}];
                 return;
             }
             NSHTTPURLResponse *http = [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse *)response : nil;
             if (http && http.statusCode != 200) {
-                [strongSelf sendToWebView:message.webView cbId:cbId
+                [strongSelf sendToWebView:wv cbId:cbId
                            response:@{@"ok": @NO, @"error": [NSString stringWithFormat:@"HTTP %ld", (long)http.statusCode]}];
                 return;
             }
-            if (data.length > 8 * 1024 * 1024) {
-                [strongSelf sendToWebView:message.webView cbId:cbId response:@{@"ok": @NO, @"error": @"响应过大"}];
+            if (data.length > kMaxResponseBytes) {
+                [strongSelf sendToWebView:wv cbId:cbId response:@{@"ok": @NO, @"error": @"响应过大"}];
                 return;
             }
             NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
             if (!text.length) {
-                [strongSelf sendToWebView:message.webView cbId:cbId response:@{@"ok": @NO, @"error": @"空响应"}];
+                [strongSelf sendToWebView:wv cbId:cbId response:@{@"ok": @NO, @"error": @"空响应"}];
                 return;
             }
             if ([text hasPrefix:@"\uFEFF"]) text = [text substringFromIndex:1];
             NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (![trimmed hasPrefix:@"{"]) {
-                [strongSelf sendToWebView:message.webView cbId:cbId
+                [strongSelf sendToWebView:wv cbId:cbId
                            response:@{@"ok": @NO, @"error": @"站点返回了非 PrivateBin 内容（可能正在维护或被拦截）"}];
                 return;
             }
-            [strongSelf sendToWebView:message.webView cbId:cbId response:@{@"ok": @YES, @"body": text}];
+            [strongSelf sendToWebView:wv cbId:cbId response:@{@"ok": @YES, @"body": text}];
         }];
-    [task resume];
+
+    if (task) {
+        [self.lock lock];
+        self.taskExtraHosts[@(task.taskIdentifier)] = extraHosts;
+        [self.lock unlock];
+        [task resume];
+    }
 }
 
-- (BOOL)isAllowedURL:(NSURL *)url {
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+        newRequest:(NSURLRequest *)request
+ completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    [self.lock lock];
+    NSArray<NSString *> *extra = self.taskExtraHosts[@(task.taskIdentifier)];
+    [self.lock unlock];
+    if ([self isAllowedURL:request.URL extraHosts:extra]) {
+        completionHandler(request);
+    } else {
+        completionHandler(nil);
+    }
+}
+
+- (BOOL)isAllowedURL:(NSURL *)url extraHosts:(NSArray<NSString *> *)extraHosts {
     if (!url) return NO;
     NSString *scheme = url.scheme.lowercaseString;
-    if (![scheme isEqualToString:@"https"] && ![scheme isEqualToString:@"http"]) return NO;
+    if (![scheme isEqualToString:@"https"]) return NO;
     NSString *host = url.host.lowercaseString;
     if (!host.length) return NO;
-    if ([host isEqualToString:@"bin.disroot.org"]) return YES;
-    if ([host isEqualToString:@"paste.disroot.org"]) return YES;
-    if ([host hasSuffix:@".disroot.org"]) return YES;
+    if ([host isEqualToString:@"disroot.org"] || [host hasSuffix:@".disroot.org"]) return YES;
     if ([host isEqualToString:@"paste.to"]) return YES;
+    if ([host isEqualToString:@"privatebin.net"]) return YES;
+    if ([host isEqualToString:@"paste.mozilla.org"]) return YES;
+    if ([host isEqualToString:@"bin.idrix.fr"]) return YES;
+    for (id item in extraHosts) {
+        if (![item isKindOfClass:[NSString class]]) continue;
+        NSString *eh = [((NSString *)item) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
+        if (eh.length >= 3 && [eh isEqualToString:host]) return YES;
+    }
     return NO;
 }
 

@@ -1,11 +1,17 @@
 package com.ngaext;
 
+import android.app.Activity;
+import android.content.Context;
+import android.content.ContextWrapper;
 import android.webkit.WebView;
+
+import org.json.JSONObject;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -30,13 +36,12 @@ public class NgaExtHook implements IXposedHookLoadPackage {
         XposedBridge.log(TAG + "loaded in " + lpparam.packageName);
         warmup();
         UpdateGuard.install(lpparam.classLoader);
-        hookThreadCache(lpparam);
 
-        hookLoad(lpparam, "loadDataWithBaseURL", String.class, String.class, String.class, String.class, String.class);
-        hookLoad(lpparam, "loadUrl", String.class);
-        hookLoad(lpparam, "loadUrl", String.class, java.util.Map.class);
-        hookLoad(lpparam, "postUrl", String.class, byte[].class);
-        hookLoad(lpparam, "loadData", String.class, String.class, String.class);
+        hookLoad("loadDataWithBaseURL", String.class, String.class, String.class, String.class, String.class);
+        hookLoad("loadUrl", String.class);
+        hookLoad("loadUrl", String.class, java.util.Map.class);
+        hookLoad("postUrl", String.class, byte[].class);
+        hookLoad("loadData", String.class, String.class, String.class);
 
         try {
             XposedHelpers.findAndHookMethod("android.webkit.WebViewClient", lpparam.classLoader,
@@ -44,8 +49,11 @@ public class NgaExtHook implements IXposedHookLoadPackage {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            // 页面对 JS 可见之前注册接口
-                            ensureInterface((WebView) param.args[0]);
+                            WebView wv = (WebView) param.args[0];
+                            String url = (String) param.args[1];
+                            if (isNgaThreadWebView(wv, url)) {
+                                ensureInterface(wv);
+                            }
                         }
                     });
         } catch (Throwable t) {
@@ -57,7 +65,11 @@ public class NgaExtHook implements IXposedHookLoadPackage {
                     "onPageFinished", WebView.class, String.class, new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            inject((WebView) param.args[0]);
+                            WebView wv = (WebView) param.args[0];
+                            String url = (String) param.args[1];
+                            if (isNgaThreadWebView(wv, url)) {
+                                inject(wv);
+                            }
                         }
                     });
         } catch (Throwable t) {
@@ -65,46 +77,76 @@ public class NgaExtHook implements IXposedHookLoadPackage {
         }
     }
 
-    /** 退出帖子时清理解密正文缓存 */
-    private void hookThreadCache(XC_LoadPackage.LoadPackageParam lpparam) {
-        try {
-            XposedHelpers.findAndHookMethod(
-                    "gov.pianzong.androidnga.activity.forumdetail.ArticleDetailActivity",
-                    lpparam.classLoader, "onDestroy", new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            Bridge.clearMemory();
-                            try {
-                                android.content.Context ctx =
-                                        ((android.content.Context) param.thisObject).getApplicationContext();
-                                DiskCache.clear(ctx);
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    });
-            XposedBridge.log(TAG + "thread cache cleanup installed");
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "thread cache cleanup hook failed: " + t);
-        }
-    }
-
-    private void hookLoad(XC_LoadPackage.LoadPackageParam lpparam, String method, Class<?>... params) {
+    private void hookLoad(String method, Class<?>... params) {
         try {
             XposedHelpers.findAndHookMethod(WebView.class, method, merge(params, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    // 必须在 load 之前注册，否则当前文档拿不到 NgaExtBridge
-                    ensureInterface((WebView) param.thisObject);
+                    WebView wv = (WebView) param.thisObject;
+                    String url = firstStringArg(param.args);
+                    if (isNgaThreadWebView(wv, url)) {
+                        ensureInterface(wv);
+                    }
                 }
 
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    inject((WebView) param.thisObject);
+                    WebView wv = (WebView) param.thisObject;
+                    String url = firstStringArg(param.args);
+                    if (isNgaThreadWebView(wv, url)) {
+                        inject(wv);
+                    }
                 }
             }));
         } catch (Throwable t) {
             XposedBridge.log(TAG + "hook " + method + " failed: " + t);
         }
+    }
+
+    private static String firstStringArg(Object[] args) {
+        if (args == null || args.length == 0) return null;
+        return args[0] instanceof String ? (String) args[0] : null;
+    }
+
+    /** 收敛注入范围：不对第三方外链或广告页注入 JS 与原生桥接 */
+    private static boolean isNgaThreadWebView(WebView wv, String candidateUrl) {
+        if (wv == null) return false;
+        String url = candidateUrl;
+        if (url == null || url.isEmpty()) {
+            try { url = wv.getUrl(); } catch (Throwable ignored) {}
+        }
+        if (url != null && !url.isEmpty()) {
+            String low = url.toLowerCase(Locale.ROOT);
+            if (low.startsWith("http://") || low.startsWith("https://")) {
+                try {
+                    String host = new URL(low).getHost();
+                    if (host == null) return false;
+                    boolean ngaHost = host.equals("nga.cn") || host.endsWith(".nga.cn")
+                            || host.equals("178.com") || host.endsWith(".178.com")
+                            || host.equals("ngabbs.com") || host.endsWith(".ngabbs.com")
+                            || host.equals("ngacn.cc") || host.endsWith(".ngacn.cc");
+                    if (!ngaHost) return false;
+                } catch (Throwable t) {
+                    return false;
+                }
+            }
+        }
+        Activity act = unwrapActivity(wv.getContext());
+        if (act != null) {
+            String name = act.getClass().getName().toLowerCase(Locale.ROOT);
+            if (name.contains("ad") || name.contains("splash") || name.contains("oauth") || name.contains("login")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Activity unwrapActivity(Context ctx) {
+        while (ctx instanceof ContextWrapper) {
+            if (ctx instanceof Activity) return (Activity) ctx;
+            ctx = ((ContextWrapper) ctx).getBaseContext();
+        }
+        return null;
     }
 
     private static void ensureInterface(WebView webView) {
@@ -129,7 +171,6 @@ public class NgaExtHook implements IXposedHookLoadPackage {
 
     private static volatile boolean warmed = false;
 
-    /** 提前完成 DNS + TLS 握手，后续 6 条并发请求可复用会话，省掉每条的握手开销。 */
     private void warmup() {
         if (warmed) return;
         warmed = true;
@@ -177,19 +218,19 @@ public class NgaExtHook implements IXposedHookLoadPackage {
                 }
             }
         });
-        // 页面可能随后才渲染出楼层，补一次
         webView.postDelayed(new Runnable() {
             @Override
             public void run() {
                 try {
-                    webView.evaluateJavascript(prelude + JsSource.SOURCE, null);
+                    if (isNgaThreadWebView(webView, null)) {
+                        webView.evaluateJavascript(prelude + JsSource.SOURCE, null);
+                    }
                 } catch (Throwable ignored) {
                 }
             }
         }, 1500);
     }
 
-    /** 把运行中的 NGA 版本号传给前端，用于"未适配版本"提示 */
     private static String versionPrelude() {
         int targetCode = 90969;
         String targetName = "9.9.69";
@@ -200,15 +241,16 @@ public class NgaExtHook implements IXposedHookLoadPackage {
                     XposedHelpers.findClass("android.app.AndroidAppHelper", NgaExtHook.class.getClassLoader()),
                     "currentApplication");
             if (app != null) {
-                android.content.pm.PackageInfo pi = ((android.content.Context) app).getPackageManager()
+                android.content.pm.PackageInfo pi = ((Context) app).getPackageManager()
                         .getPackageInfo(TARGET, 0);
                 code = pi.versionCode;
-                name = pi.versionName;
+                name = pi.versionName == null ? "" : pi.versionName;
             }
         } catch (Throwable ignored) {
         }
         boolean ok = (code == targetCode) || (code == 0) || (code >= 90900 && code <= 90999);
-        return "window.NGAEXT_VER={code:" + code + ",name:\"" + name + "\",targetCode:" + targetCode
-                + ",targetName:\"" + targetName + "\",ok:" + ok + "};";
+        return "window.NGAEXT_VER={code:" + code + ",name:" + JSONObject.quote(name)
+                + ",targetCode:" + targetCode + ",targetName:" + JSONObject.quote(targetName)
+                + ",ok:" + ok + "};";
     }
 }

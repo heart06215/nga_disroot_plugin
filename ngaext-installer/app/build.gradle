@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+def verProps = new Properties()
+file('../../version.properties').withInputStream { verProps.load(it) }
+def appVersionCode = verProps.getProperty('VERSION_CODE', '2').toInteger()
+def appVersionName = verProps.getProperty('VERSION_NAME', '0.2.0')
+
 android {
     namespace 'com.ngaext.installer'
     compileSdk 34
@@ -10,14 +15,29 @@ android {
         applicationId "com.ngaext.installer"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "0.1"
+        versionCode appVersionCode
+        versionName appVersionName
         multiDexEnabled true
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('RELEASE_STORE_FILE')
+            if (ksPath != null && !ksPath.isEmpty() && file(ksPath).isFile()) {
+                storeFile file(ksPath)
+                storePassword System.getenv('RELEASE_STORE_PASSWORD') ?: ''
+                keyAlias System.getenv('RELEASE_KEY_ALIAS') ?: 'key0'
+                keyPassword System.getenv('RELEASE_KEY_PASSWORD') ?: (System.getenv('RELEASE_STORE_PASSWORD') ?: '')
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            def ksPath = System.getenv('RELEASE_STORE_FILE')
+            def hasReleaseKey = (ksPath != null && !ksPath.isEmpty() && file(ksPath).isFile())
+            signingConfig = hasReleaseKey ? signingConfigs.release : signingConfigs.debug
         }
     }
 
@@ -29,7 +49,6 @@ android {
     packaging {
         resources.excludes += ['META-INF/*', 'META-INF/**']
     }
-
 }
 
 dependencies {
@@ -41,10 +60,12 @@ configurations.all {
     exclude group: 'com.google.guava', module: 'listenablefuture'
 }
 
-// 每次构建安装器前，把模块的最新 debug APK 同步到 assets/module.apk，
-// 避免改了模块却仍把旧模块打进安装器。
+// 每次构建安装器前同步最新模块 APK（Release 构建优先取 release 模块包）
 tasks.register('syncModuleApk') {
-    def moduleApk = file("$rootDir/../ngaext/app/build/outputs/apk/debug/app-debug.apk")
+    def isRelease = gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }
+    def releaseApk = file("$rootDir/../ngaext/app/build/outputs/apk/release/app-release.apk")
+    def debugApk = file("$rootDir/../ngaext/app/build/outputs/apk/debug/app-debug.apk")
+    def moduleApk = (isRelease && releaseApk.isFile()) ? releaseApk : debugApk
     def bundledApk = file('src/main/assets/module.apk')
     def moduleSources = fileTree("$rootDir/../ngaext/app/src/main")
 
@@ -55,13 +76,13 @@ tasks.register('syncModuleApk') {
                 return
             }
             throw new GradleException(
-                "模块 APK 不存在：${moduleApk}\n请先执行：gradle -p ../ngaext assembleDebug")
+                "模块 APK 不存在：${moduleApk}\n请先构建 ngaext 模块")
         }
 
         def newest = moduleSources.files.findAll { it.isFile() }.max { it.lastModified() }
         if (newest != null && newest.lastModified() > moduleApk.lastModified()) {
-            logger.warn('[syncModuleApk] 模块源码比 app-debug.apk 新（' + newest.name +
-                '），请先重新构建模块：gradle -p ../ngaext assembleDebug')
+            logger.warn('[syncModuleApk] 模块源码比 ' + moduleApk.name + ' 新（' + newest.name +
+                '），请先重新构建 ngaext 模块')
         }
 
         bundledApk.parentFile.mkdirs()

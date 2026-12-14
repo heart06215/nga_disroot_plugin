@@ -2,14 +2,17 @@ package com.ngaext;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
 import java.util.Map;
+import java.util.zip.ZipFile;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -17,8 +20,7 @@ import de.robv.android.xposed.XposedHelpers;
 
 /**
  * 更新守卫：
- * NGA 内更新下载完 APK 准备安装时，拦截安装并提示用户先卸载增强版（签名不同装不上），
- * 然后引导重新运行安装器，在新版官方包上重新打补丁。
+ * 仅在 LSPatch 重签版 NGA 内启用。LSPosed 挂载官方原版时允许正常更新，不拦截。
  */
 public final class UpdateGuard {
 
@@ -30,6 +32,10 @@ public final class UpdateGuard {
     private UpdateGuard() {}
 
     static void install(ClassLoader cl) {
+        if (!isLspatchBuild(cl)) {
+            XposedBridge.log(TAG + "official signature / LSPosed mode detected, UpdateGuard disabled");
+            return;
+        }
         XC_MethodHook hook = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
@@ -55,6 +61,29 @@ public final class UpdateGuard {
         }
     }
 
+    private static boolean isLspatchBuild(ClassLoader cl) {
+        try {
+            Object app = XposedHelpers.callStaticMethod(
+                    XposedHelpers.findClass("android.app.AndroidAppHelper", cl),
+                    "currentApplication");
+            if (app instanceof Context) {
+                ApplicationInfo ai = ((Context) app).getApplicationInfo();
+                if (ai != null && ai.sourceDir != null) {
+                    try (ZipFile z = new ZipFile(ai.sourceDir)) {
+                        if (z.getEntry("assets/lspatch/loader.dex") != null
+                                || z.getEntry("assets/lspatch/origin.apk") != null) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 取不到 Application 时保守不拦截，避免误伤 LSPosed 用户
+        return false;
+    }
+
     private static boolean isApkInstall(Intent i) {
         if (i == null) return false;
         boolean apk = false;
@@ -69,7 +98,6 @@ public final class UpdateGuard {
         return looksLikeNga(i);
     }
 
-    /** 只拦与 NGA 相关的安装包，避免误伤其他下载 */
     private static boolean looksLikeNga(Intent i) {
         StringBuilder sb = new StringBuilder();
         if (i.getData() != null) sb.append(i.getData());
@@ -94,12 +122,11 @@ public final class UpdateGuard {
                         shown = false;
                         return;
                     }
-                    new AlertDialog.Builder(act)
+                    AlertDialog dlg = new AlertDialog.Builder(act)
                             .setTitle("NGA 更新被插件挡住了")
-                            .setMessage("因为装了插件，官方更新装不进去。\n\n"
-                                    + "请卸载 NGA，重新下载官方 NGA 本体装好，"
-                                    + "再运行一次安装器把插件打上（如果你还需要这个插件的话）。\n\n"
-                                    + "卸载会清掉登录状态。")
+                            .setMessage("因为装的是插件补丁版，官方更新包签名不同无法直接覆盖。\n\n"
+                                    + "请先下载官方 NGA 新版安装包，在「NGA 转译安装器」中用「选择本地官方 APK 打补丁」直接生成新版并安装，"
+                                    + "或卸载后重装官方版再打补丁。")
                             .setPositiveButton("卸载 NGA", new DialogInterface.OnClickListener() {
                                 @Override
                                 public void onClick(DialogInterface d, int which) {
@@ -114,7 +141,14 @@ public final class UpdateGuard {
                             })
                             .setNegativeButton("稍后", null)
                             .setCancelable(true)
-                            .show();
+                            .create();
+                    dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                        @Override
+                        public void onDismiss(DialogInterface dialog) {
+                            shown = false;
+                        }
+                    });
+                    dlg.show();
                 } catch (Throwable t) {
                     XposedBridge.log(TAG + "dialog failed: " + t);
                     shown = false;

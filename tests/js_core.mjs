@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
-import { createCipheriv, webcrypto } from 'node:crypto';
+import { createCipheriv, createHash, pbkdf2Sync, webcrypto } from 'node:crypto';
 
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
@@ -26,7 +26,7 @@ function makeElement(tag) {
     parentNode: null,
     children: [],
     attributes: {},
-    style: {},
+    style: { setProperty() {} },
     textContent: '',
     innerHTML: '',
     classList: {
@@ -68,7 +68,6 @@ function loadPlugin(file, options = {}) {
     querySelector(sel) {
       if (sel.indexOf('articleTitle') >= 0 || sel.indexOf('titleBlock') >= 0 || sel === '.title') return title;
       if (sel === '.columnItem') return column;
-      if (sel === '.wrapBox') return null;
       return null;
     },
     querySelectorAll() { return []; },
@@ -76,19 +75,20 @@ function loadPlugin(file, options = {}) {
   };
   const store = new Map();
   const win = {
-    __NGAEXT: undefined,
     NgaExtBridge: undefined,
     localStorage: {
       getItem(k) { return store.has(k) ? store.get(k) : null; },
       setItem(k, v) { store.set(k, String(v)); },
       removeItem(k) { store.delete(k); }
     },
+    location: { href: options.href || 'https://bbs.nga.cn/misc.php' },
     document: doc
   };
   win.window = win;
   globalThis.window = win;
   globalThis.document = doc;
   globalThis.localStorage = win.localStorage;
+  globalThis.location = win.location;
   globalThis.MutationObserver = class { constructor(cb) { this.cb = cb; } observe() {} };
   globalThis.setInterval = () => 0;
   globalThis.setTimeout = () => 0;
@@ -97,7 +97,7 @@ function loadPlugin(file, options = {}) {
   globalThis.TextDecoder = TextDecoder;
   globalThis.Blob = Blob;
   globalThis.Response = Response;
-  globalThis.DecompressionStream = DecompressionStream;
+  globalThis.DecompressionStream = options.noDecompressionStream ? undefined : DecompressionStream;
   globalThis.atob = atob;
   globalThis.btoa = btoa;
   globalThis.URL = URL;
@@ -112,40 +112,86 @@ function assert(cond, msg) {
 
 function testDetection(plugin, label) {
   const links = [];
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 50; i++) {
     const id = (i + 1).toString(16).padStart(16, '0');
     let key = '';
     for (let j = 0; j < 44; j++) key += B58[(i * 7 + j * 13) % 58];
     links.push('https://bin.disroot.org/?' + id + '#' + key);
   }
   links.push('https://paste.to/?0123456789abcdef#' + '1'.repeat(44));
+  links.push('https://privatebin.net/?0123456789abcde0#' + '2'.repeat(44));
+  // 全角混淆域名
+  links.push('ｈｔｔｐｓ：／／ｂｉｎ．ｄｉｓｒｏｏｔ．ｏｒｇ／？abcdef0123456789#' + '3'.repeat(44));
+  // v1 Base64 含 +/=
+  links.push('https://bin.disroot.org/?1122334455667788#AbCd+EfG/HiJk=LmNoPqRsTuVwXyZ0123456789+==');
+
   const out = plugin._dbg.links(links.join(' '));
-  assert(out.length === 101, label + ': expected 101 links, got ' + out.length);
+  assert(out.length === 54, label + ': expected 54 links, got ' + out.length);
   const hosts = new Set(out.map((u) => new URL(u).host));
   assert(hosts.has('bin.disroot.org'), label + ': disroot host missing');
   assert(hosts.has('paste.to'), label + ': paste.to host missing');
+  assert(hosts.has('privatebin.net'), label + ': privatebin.net host missing');
+  assert(out.some((u) => u.includes('AbCd+EfG/HiJk=')), label + ': v1 base64 key corrupted');
 
-  const pw = plugin._dbg.pw('密码: abc12345');
-  assert(pw === 'abc12345', label + ': password detection failed: ' + pw);
+  assert(plugin._dbg.pw('密码: abc12345') === 'abc12345', label + ': basic password detection failed');
+  assert(plugin._dbg.pw('提取码：「龙猫」') === '龙猫', label + ': chinese quoted password failed');
+
+  // 单楼多密码就近匹配
+  const text = '第一段 提取码: first11 后面还有很多字凑数凑数凑数凑数 第二段 密码: second22';
+  const pwItems = plugin._dbg.pws(text);
+  const near1 = plugin._dbg.nearPws(pwItems, text.indexOf('第一段') + 20);
+  const near2 = plugin._dbg.nearPws(pwItems, text.indexOf('第二段') + 20);
+  assert(near1[0] === 'first11', label + ': proximity near1 failed: ' + near1[0]);
+  assert(near2[0] === 'second22', label + ': proximity near2 failed: ' + near2[0]);
 }
 
-async function makePaste() {
+async function makeV2Paste(pw = '') {
   const key = webcrypto.getRandomValues(new Uint8Array(32));
   const salt = webcrypto.getRandomValues(new Uint8Array(12));
   const iv = webcrypto.getRandomValues(new Uint8Array(16));
-  const iterations = 2000;
-  const aadArr = [[Buffer.from(iv).toString('base64'), Buffer.from(salt).toString('base64'), iterations, 256, 128, 'aes', 'gcm', 'zlib'], 'plaintext', 0, 0];
+  const iterations = 1000;
+  const aadArr = [[Buffer.from(iv).toString('base64'), Buffer.from(salt).toString('base64'), iterations, 256, 128, 'aes', 'gcm', 'zlib'], 'markdown', 0, 0];
   const aadText = JSON.stringify(aadArr);
-  const base = await webcrypto.subtle.importKey('raw', key, 'PBKDF2', false, ['deriveBits']);
-  const derived = await webcrypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, base, 256);
-  const plain = zlib.deflateRawSync(Buffer.from(JSON.stringify({ paste: 'Hello PrivateBin from CI' }), 'utf8'));
-  const cipher = createCipheriv('aes-256-gcm', Buffer.from(derived), Buffer.from(iv));
+  const pwBytes = Buffer.from(pw, 'utf8');
+  const secret = Buffer.concat([Buffer.from(key), pwBytes]);
+  const derived = pbkdf2Sync(secret, salt, iterations, 32, 'sha256');
+  const plain = zlib.deflateRawSync(Buffer.from(JSON.stringify({
+    paste: '# Hello\nPrivateBin v2',
+    attachment: 'data:image/png;base64,AAAA',
+    attachment_name: 'pic.png'
+  }), 'utf8'));
+  const cipher = createCipheriv('aes-256-gcm', derived, iv);
   cipher.setAAD(Buffer.from(aadText, 'utf8'));
   const ct = Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
   return {
     json: JSON.stringify({ ct: ct.toString('base64'), adata: aadArr, meta: { created: 0 } }),
     url: 'https://paste.to/?0123456789abcdef#' + b58encode(key)
+  };
+}
+
+function makeV1Paste(pw = '') {
+  const frag = Buffer.from('0123456789abcdef0123456789abcdef').toString('base64');
+  const salt = webcrypto.getRandomValues(new Uint8Array(8));
+  const iv = webcrypto.getRandomValues(new Uint8Array(16));
+  const iter = 500;
+  const pwSha = pw ? createHash('sha256').update(pw).digest('hex') : '';
+  const key = pbkdf2Sync(Buffer.from(frag + pwSha, 'utf8'), salt, iter, 32, 'sha256');
+  const plain = zlib.deflateRawSync(Buffer.from(JSON.stringify({ paste: 'Hello PrivateBin v1 SJCL' }), 'utf8'));
+  let L = 2;
+  while (L < 4 && (plain.length >>> (8 * L)) > 0) L++;
+  if (L < 15 - iv.length) L = 15 - iv.length;
+  const nonce = iv.slice(0, 15 - L);
+  const cipher = createCipheriv('aes-256-ccm', key, nonce, { authTagLength: 8 });
+  const ct = Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()]);
+  const inner = JSON.stringify({
+    iv: Buffer.from(iv).toString('base64'),
+    v: 1, iter, ks: 256, ts: 64, mode: 'ccm', adata: '', cipher: 'aes',
+    salt: Buffer.from(salt).toString('base64'),
+    ct: ct.toString('base64')
+  });
+  return {
+    json: JSON.stringify({ data: inner }),
+    url: 'https://bin.disroot.org/?1122334455667788#' + frag
   };
 }
 
@@ -156,14 +202,26 @@ async function main() {
   assert(!globalThis.document.documentElement.classList.contains('ngaext-night'),
     'android: default theme should be light');
 
-  const ios = loadPlugin('ios-tweak/ngaext.js');
+  const tidPlugin = loadPlugin('userscript/ngaext.user.js', { href: 'https://bbs.nga.cn/read.php?tid=41234567&page=2' });
+  testDetection(tidPlugin, 'userscript');
+  assert(tidPlugin._dbg.threadKey() === 'tid:41234567', 'userscript: tid isolation failed');
+
+  const ios = loadPlugin('ios-tweak/ngaext.js', { noDecompressionStream: true });
   testDetection(ios, 'ios');
 
-  const paste = await makePaste();
-  const out = await ios._privatebin.decrypt(paste.json, paste.url, []);
-  assert(out && out.ok && out.text === 'Hello PrivateBin from CI', 'ios: PrivateBin decrypt failed: ' + JSON.stringify(out));
+  const v2 = await makeV2Paste('pw-99');
+  const out2 = await ios._privatebin.decrypt(v2.json, v2.url, ['wrong', 'pw-99']);
+  assert(out2 && out2.ok && out2.text === '# Hello\nPrivateBin v2', 'v2 decrypt failed');
+  assert(out2.format === 'markdown', 'v2 format missing');
+  assert(out2.attachmentName === 'pic.png', 'v2 attachmentName missing');
+  assert(out2.matchedPassword === 'pw-99', 'v2 matchedPassword missing');
 
-  console.log('js_core: OK (detection, passwords, thread key, PrivateBin decrypt)');
+  const v1 = makeV1Paste('v1secret');
+  const out1 = await ios._privatebin.decrypt(v1.json, v1.url, ['v1secret']);
+  assert(out1 && out1.ok && out1.text === 'Hello PrivateBin v1 SJCL', 'v1 SJCL CCM decrypt failed');
+  assert(out1.matchedPassword === 'v1secret', 'v1 matchedPassword missing');
+
+  console.log('js_core: OK (android/ios/userscript, v1+v2, proximity passwords, tid, pure-JS inflate)');
 }
 
 main().catch((e) => {

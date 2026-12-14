@@ -1,7 +1,5 @@
 package com.ngaext;
 
-import android.util.Base64;
-
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -14,27 +12,86 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * PrivateBin v2 解密器（AES-GCM + PBKDF2-SHA256）。
- * 关键点：
- *  - URL fragment 是 base58 编码的 32 字节密钥（左补 NUL）
- *  - 若填了密码，密钥字节后拼接密码字节一起作为 PBKDF2 的口令
- *  - AAD 是完整的 adata 数组 JSON 文本
- *  - 压缩字段写 zlib，实际是 raw deflate
+ * PrivateBin v2（AES-GCM + PBKDF2-SHA256）与 v1（SJCL AES-CCM/GCM + PBKDF2-SHA256）解密器。
  */
 public final class PbCrypto {
 
     private static final String B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    static final int MAX_INFLATE_BYTES = 10 * 1024 * 1024;
+    private static final int[] B64_INV = new int[128];
+
+    static {
+        Arrays.fill(B64_INV, -1);
+        String alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (int i = 0; i < alpha.length(); i++) B64_INV[alpha.charAt(i)] = i;
+        B64_INV['-'] = 62;
+        B64_INV['_'] = 63;
+    }
 
     private PbCrypto() {}
 
-    public static String decryptPaste(String json, String fragment, String password) throws Exception {
-        long t1 = System.currentTimeMillis();
-        String ctB64 = jsonField(json, "ct");
-        int a = json.indexOf("\"adata\":");
-        if (ctB64 == null || a < 0) throw new IllegalArgumentException("不是有效的 PrivateBin 响应");
+    public static final class DecryptResult {
+        public final String text;
+        public final String format;
+        public final String attachment;
+        public final String attachmentName;
+        public final String matchedPassword;
 
-        // 不能假设 "meta" 紧跟 adata：paste.to 等实例的顺序是 adata,v,ct,meta。
-        // AAD 必须是完整的 adata 外层数组文本，按括号配对截取。
+        DecryptResult(String text, String format, String attachment, String attachmentName, String matchedPassword) {
+            this.text = text;
+            this.format = format == null || format.isEmpty() ? "plaintext" : format;
+            this.attachment = attachment == null ? "" : attachment;
+            this.attachmentName = attachmentName == null ? "" : attachmentName;
+            this.matchedPassword = matchedPassword == null ? "" : matchedPassword;
+        }
+    }
+
+    static final class ParsedPaste {
+        final boolean isV1;
+        final byte[] ct;
+        final byte[] iv;
+        final byte[] salt;
+        final int iterations;
+        final int keyBits;
+        final int tagBits;
+        final String mode;
+        final byte[] aad;
+        final String compression;
+        final String format;
+
+        ParsedPaste(boolean isV1, byte[] ct, byte[] iv, byte[] salt, int iterations, int keyBits,
+                    int tagBits, String mode, byte[] aad, String compression, String format) {
+            this.isV1 = isV1;
+            this.ct = ct;
+            this.iv = iv;
+            this.salt = salt;
+            this.iterations = iterations;
+            this.keyBits = keyBits;
+            this.tagBits = tagBits;
+            this.mode = mode;
+            this.aad = aad;
+            this.compression = compression;
+            this.format = format;
+        }
+    }
+
+    private static void logInfo(String msg) {
+        try {
+            android.util.Log.i("ngaext", msg);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static ParsedPaste parse(String json) {
+        if (json == null || json.isEmpty()) throw new IllegalArgumentException("空响应");
+        int a = json.indexOf("\"adata\":");
+        if (a < 0) {
+            return parseV1(json);
+        }
+
+        String ctB64 = jsonField(json, "ct");
+        if (ctB64 == null) throw new IllegalArgumentException("不是有效的 PrivateBin 响应");
+
         int start = json.indexOf('[', a + 8);
         String arr = extractArray(json, start);
         if (arr == null) throw new IllegalArgumentException("adata 解析失败");
@@ -45,26 +102,95 @@ public final class PbCrypto {
         String[] parts = inner.substring(1, inner.length() - 1).split(",");
         if (parts.length < 8) throw new IllegalArgumentException("adata 字段不足");
 
-        byte[] iv = decodeB64(parts[0].replace("\"", ""));
-        byte[] salt = decodeB64(parts[1].replace("\"", ""));
+        byte[] iv = decodeB64(parts[0].replace("\"", "").trim());
+        byte[] salt = decodeB64(parts[1].replace("\"", "").trim());
         int iterations = Integer.parseInt(parts[2].trim());
         int keyBits = Integer.parseInt(parts[3].trim());
-        String compression = parts[7].replace("\"", "");
+        String compression = parts[7].replace("\"", "").trim();
+        String format = extractFormatFromAdata(adataRaw);
 
-        // 只接受 PrivateBin 常见范围，避免异常服务端参数把设备拖死
+        validateParams(iterations, keyBits, iv.length, salt.length, false);
+        return new ParsedPaste(false, decodeB64(ctB64), iv, salt, iterations, keyBits, 128, "gcm",
+                adataRaw.getBytes(StandardCharsets.UTF_8), compression, format);
+    }
+
+    private static ParsedPaste parseV1(String json) {
+        String innerJson = json;
+        String dataStr = jsonField(json, "data");
+        if (dataStr != null) {
+            innerJson = dataStr;
+        } else {
+            int di = json.indexOf("\"data\":");
+            if (di >= 0) {
+                int brace = json.indexOf('{', di + 7);
+                if (brace >= 0) {
+                    String obj = extractObject(json, brace);
+                    if (obj != null) innerJson = obj;
+                }
+            }
+        }
+        String ctB64 = jsonField(innerJson, "ct");
+        String ivB64 = jsonField(innerJson, "iv");
+        String saltB64 = jsonField(innerJson, "salt");
+        if (ctB64 == null || ivB64 == null || saltB64 == null) {
+            throw new IllegalArgumentException("不是有效的 PrivateBin 响应");
+        }
+        int iterations = jsonIntField(innerJson, "iter", 10000);
+        int keyBits = jsonIntField(innerJson, "ks", 256);
+        int tagBits = jsonIntField(innerJson, "ts", 64);
+        String mode = jsonField(innerJson, "mode");
+        if (mode == null || mode.isEmpty()) mode = "ccm";
+        String adataStr = jsonField(innerJson, "adata");
+        if (adataStr == null) adataStr = "";
+
+        byte[] iv = decodeB64(ivB64);
+        byte[] salt = decodeB64(saltB64);
+        validateParams(iterations, keyBits, iv.length, salt.length, true);
+        if (tagBits != 64 && tagBits != 96 && tagBits != 128) {
+            throw new IllegalArgumentException("AES-CCM tag 长度异常");
+        }
+        return new ParsedPaste(true, decodeB64(ctB64), iv, salt, iterations, keyBits, tagBits,
+                mode.toLowerCase(java.util.Locale.ROOT),
+                adataStr.getBytes(StandardCharsets.UTF_8), "zlib", "plaintext");
+    }
+
+    private static void validateParams(int iterations, int keyBits, int ivLen, int saltLen, boolean isV1) {
         if (iterations < 1 || iterations > 1000000) {
             throw new IllegalArgumentException("PBKDF2 迭代次数异常");
         }
         if (keyBits != 128 && keyBits != 192 && keyBits != 256) {
             throw new IllegalArgumentException("AES 密钥长度异常");
         }
-        if (iv.length < 8 || iv.length > 16) {
-            throw new IllegalArgumentException("AES-GCM IV 长度异常");
+        if (ivLen < 7 || ivLen > (isV1 ? 32 : 16)) {
+            throw new IllegalArgumentException("AES IV 长度异常");
         }
-        if (salt.length < 8 || salt.length > 64) {
+        if (saltLen < 4 || saltLen > 64) {
             throw new IllegalArgumentException("PBKDF2 salt 长度异常");
         }
+    }
 
+    private static String extractFormatFromAdata(String adataRaw) {
+        int closeInner = adataRaw.indexOf(']');
+        if (closeInner < 0) return "plaintext";
+        String rest = adataRaw.substring(closeInner + 1);
+        int q1 = rest.indexOf('"');
+        if (q1 < 0) return "plaintext";
+        int q2 = rest.indexOf('"', q1 + 1);
+        if (q2 < 0) return "plaintext";
+        String fmt = rest.substring(q1 + 1, q2);
+        return fmt.isEmpty() ? "plaintext" : fmt;
+    }
+
+    public static String decryptPaste(String json, String fragment, String password) throws Exception {
+        ParsedPaste parsed = parse(json);
+        return decryptParsed(parsed, fragment, password).text;
+    }
+
+    static DecryptResult decryptParsed(ParsedPaste p, String fragment, String password) throws Exception {
+        if (p.isV1) {
+            return decryptV1(p, fragment, password);
+        }
+        long t1 = System.currentTimeMillis();
         byte[] keyBytes = pad32(base58(fragment));
         byte[] secret;
         if (password != null && password.length() > 0) {
@@ -76,22 +202,104 @@ public final class PbCrypto {
             secret = keyBytes;
         }
 
-        byte[] aesKey = pbkdf2(secret, salt, iterations, keyBits / 8);
+        byte[] aesKey = pbkdf2(secret, p.salt, p.iterations, p.keyBits / 8);
         long t2 = System.currentTimeMillis();
-        byte[] plain = gcm(aesKey, iv, adataRaw.getBytes(StandardCharsets.UTF_8), decodeB64(ctB64));
+        byte[] plain = gcm(aesKey, p.iv, p.aad, p.ct, p.tagBits);
         long t3 = System.currentTimeMillis();
-        android.util.Log.i("ngaext", "crypto pbkdf2=" + (t2 - t1) + "ms gcm=" + (t3 - t2) + "ms");
+        logInfo("crypto pbkdf2=" + (t2 - t1) + "ms gcm=" + (t3 - t2) + "ms");
 
-        byte[] inflated = "zlib".equals(compression) ? inflateRaw(plain) : null;
-        byte[] payload = (inflated != null && inflated.length > 0) ? inflated : plain;
+        byte[] payload = "zlib".equals(p.compression) ? inflateRawOrThrow(plain) : plain;
         String text = new String(payload, StandardCharsets.UTF_8);
-
-        String body = extractPasteField(text);
-        return body != null ? body : text;
+        return buildResult(text, p.format, password);
     }
 
-    private static byte[] decodeB64(String s) {
-        return Base64.decode(s, Base64.DEFAULT);
+    private static DecryptResult decryptV1(ParsedPaste p, String fragment, String password) throws Exception {
+        long t1 = System.currentTimeMillis();
+        byte[][] secrets;
+        if (password == null || password.isEmpty()) {
+            byte[] utf8Frag = fragment.getBytes(StandardCharsets.UTF_8);
+            byte[] b64Frag = null;
+            try { b64Frag = decodeB64(fragment); } catch (Throwable ignored) {}
+            secrets = (b64Frag != null && b64Frag.length > 0) ? new byte[][]{utf8Frag, b64Frag} : new byte[][]{utf8Frag};
+        } else {
+            String pwSha = sha256Hex(password);
+            secrets = new byte[][]{
+                    (fragment + pwSha).getBytes(StandardCharsets.UTF_8),
+                    (fragment + password).getBytes(StandardCharsets.UTF_8)
+            };
+        }
+
+        Exception last = null;
+        for (byte[] secret : secrets) {
+            try {
+                byte[] aesKey = pbkdf2(secret, p.salt, p.iterations, p.keyBits / 8);
+                byte[] plain = "gcm".equals(p.mode)
+                        ? gcm(aesKey, p.iv, p.aad, p.ct, p.tagBits)
+                        : ccmDecrypt(aesKey, p.iv, p.aad, p.ct, p.tagBits);
+                long t2 = System.currentTimeMillis();
+                logInfo("crypto v1=" + (t2 - t1) + "ms");
+                String text = decodeV1Plaintext(plain);
+                return buildResult(text, "plaintext", password);
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new IllegalArgumentException("v1 解密失败");
+    }
+
+    private static String decodeV1Plaintext(byte[] plain) {
+        String rawText = new String(plain, StandardCharsets.UTF_8);
+        String trimmed = rawText.trim();
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            return rawText;
+        }
+        try {
+            byte[] inf1 = inflateRawOrThrow(plain);
+            return new String(inf1, StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+        }
+        try {
+            byte[] inf2 = inflateRawOrThrow(decodeB64(trimmed));
+            return new String(inf2, StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+        }
+        return rawText;
+    }
+
+    private static DecryptResult buildResult(String jsonOrText, String format, String password) {
+        String body = jsonField(jsonOrText, "paste");
+        String att = jsonField(jsonOrText, "attachment");
+        String attName = jsonField(jsonOrText, "attachment_name");
+        String text = body != null ? body : jsonOrText;
+        return new DecryptResult(text, format, att, attName, password);
+    }
+
+    static byte[] decodeB64(String s) {
+        if (s == null) return new byte[0];
+        ByteArrayOutputStream out = new ByteArrayOutputStream((s.length() * 3) / 4 + 4);
+        int buf = 0, bits = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '=' || ch <= ' ') continue;
+            if (ch >= 128) throw new IllegalArgumentException("非法 Base64 字符");
+            int val = B64_INV[ch];
+            if (val < 0) throw new IllegalArgumentException("非法 Base64 字符");
+            buf = (buf << 6) | val;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                out.write((buf >>> bits) & 0xFF);
+            }
+        }
+        return out.toByteArray();
+    }
+
+    static String sha256Hex(String s) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] d = md.digest(s.getBytes(StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder(64);
+        for (byte b : d) sb.append(String.format("%02x", b & 0xFF));
+        return sb.toString();
     }
 
     static byte[] base58(String s) {
@@ -120,7 +328,6 @@ public final class PbCrypto {
     }
 
     static byte[] pbkdf2(byte[] secret, byte[] salt, int iterations, int keyLen) throws Exception {
-        // 设备实测：手写 MessageDigest HMAC 比 Android 的 Mac 实现更快（181ms vs 552ms/100k）
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         byte[] k = secret.length > 64 ? md.digest(secret) : secret;
         byte[] ipad = new byte[64];
@@ -176,16 +383,79 @@ public final class PbCrypto {
         md.digest(out, 0, 32);
     }
 
-    static byte[] gcm(byte[] key, byte[] iv, byte[] aad, byte[] ct) throws Exception {
+    static byte[] gcm(byte[] key, byte[] iv, byte[] aad, byte[] ct, int tagBits) throws Exception {
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+        c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(tagBits, iv));
         if (aad != null && aad.length > 0) c.updateAAD(aad);
         return c.doFinal(ct);
     }
 
-    static byte[] inflateRaw(byte[] in) {
+    /** RFC 3610 AES-CCM 解密（匹配 SJCL 的 L 长度与 nonce 截断规则） */
+    static byte[] ccmDecrypt(byte[] key, byte[] iv, byte[] aad, byte[] ct, int tagBits) throws Exception {
+        int tLen = tagBits / 8;
+        if (ct.length < tLen) throw new IllegalArgumentException("CCM 密文过短");
+        int msgLen = ct.length - tLen;
+        int L = 2;
+        while (L < 4 && (msgLen >>> (8 * L)) > 0) L++;
+        if (L < 15 - iv.length) L = 15 - iv.length;
+        int nLen = 15 - L;
+
+        Cipher aes = Cipher.getInstance("AES/ECB/NoPadding");
+        aes.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"));
+
+        byte[] ctr = new byte[16];
+        ctr[0] = (byte) (L - 1);
+        System.arraycopy(iv, 0, ctr, 1, nLen);
+        byte[] s0 = aes.doFinal(ctr);
+
+        byte[] tag = new byte[tLen];
+        for (int i = 0; i < tLen; i++) tag[i] = (byte) (ct[msgLen + i] ^ s0[i]);
+
+        byte[] plain = new byte[msgLen];
+        int off = 0, blkIdx = 1;
+        while (off < msgLen) {
+            for (int j = 0; j < L; j++) ctr[15 - j] = (byte) (blkIdx >>> (8 * j));
+            byte[] ks = aes.doFinal(ctr);
+            int take = Math.min(16, msgLen - off);
+            for (int k = 0; k < take; k++) plain[off + k] = (byte) (ct[off + k] ^ ks[k]);
+            off += take;
+            blkIdx++;
+        }
+
+        byte[] blk = new byte[16];
+        blk[0] = (byte) (((aad != null && aad.length > 0) ? 64 : 0) | (((tLen - 2) / 2) << 3) | (L - 1));
+        System.arraycopy(iv, 0, blk, 1, nLen);
+        for (int lj = 0; lj < L; lj++) blk[15 - lj] = (byte) (msgLen >>> (8 * lj));
+        byte[] mac = aes.doFinal(blk);
+
+        if (aad != null && aad.length > 0) {
+            int aLen = aad.length;
+            byte[] hdr = aLen < 0xFF00
+                    ? new byte[]{(byte) (aLen >>> 8), (byte) aLen}
+                    : new byte[]{(byte) 0xFF, (byte) 0xFE, (byte) (aLen >>> 24), (byte) (aLen >>> 16), (byte) (aLen >>> 8), (byte) aLen};
+            byte[] aadBuf = new byte[hdr.length + aLen];
+            System.arraycopy(hdr, 0, aadBuf, 0, hdr.length);
+            System.arraycopy(aad, 0, aadBuf, hdr.length, aLen);
+            for (int ao = 0; ao < aadBuf.length; ao += 16) {
+                for (int ak = 0; ak < 16 && ao + ak < aadBuf.length; ak++) mac[ak] ^= aadBuf[ao + ak];
+                mac = aes.doFinal(mac);
+            }
+        }
+
+        for (int mo = 0; mo < msgLen; mo += 16) {
+            for (int mk = 0; mk < 16 && mo + mk < msgLen; mk++) mac[mk] ^= plain[mo + mk];
+            mac = aes.doFinal(mac);
+        }
+
+        int diff = 0;
+        for (int ti = 0; ti < tLen; ti++) diff |= (mac[ti] ^ tag[ti]);
+        if (diff != 0) throw new IllegalArgumentException("CCM tag verify failed");
+        return plain;
+    }
+
+    static byte[] inflateRawOrThrow(byte[] in) {
+        Inflater inf = new Inflater(true);
         try {
-            Inflater inf = new Inflater(true);
             inf.setInput(in);
             byte[] buf = new byte[8192];
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -193,17 +463,33 @@ public final class PbCrypto {
                 int n = inf.inflate(buf);
                 if (n == 0) {
                     if (inf.needsInput() || inf.needsDictionary()) break;
+                } else {
+                    if (out.size() + n > MAX_INFLATE_BYTES) {
+                        throw new IllegalArgumentException("解压内容超过大小上限");
+                    }
+                    out.write(buf, 0, n);
                 }
-                out.write(buf, 0, n);
             }
-            inf.end();
             return out.toByteArray();
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
+            throw new IllegalArgumentException("deflate 解压失败", e);
+        } finally {
+            inf.end();
+        }
+    }
+
+    /** 兼容旧调用签名（遇到损坏数据返回 null） */
+    static byte[] inflateRaw(byte[] in) {
+        try {
+            return inflateRawOrThrow(in);
+        } catch (IllegalArgumentException e) {
+            if (e.getMessage() != null && e.getMessage().contains("大小上限")) throw e;
             return null;
         }
     }
 
-    /** 服务端会把 base64 里的 / 转义成 \/，AAD 必须用反转义后的 JSON 文本 */
     static String unescapeJson(String s) {
         StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
@@ -237,7 +523,6 @@ public final class PbCrypto {
         return sb.toString();
     }
 
-    /** 从 JSON 原文中截取从 start 开始的完整数组（按括号配对，忽略字符串内的括号） */
     static String extractArray(String json, int start) {
         if (json == null || start < 0 || start >= json.length() || json.charAt(start) != '[') return null;
         int depth = 0;
@@ -252,6 +537,28 @@ public final class PbCrypto {
                 if (c == '"') inStr = true;
                 else if (c == '[') depth++;
                 else if (c == ']') {
+                    depth--;
+                    if (depth == 0) return json.substring(start, i + 1);
+                }
+            }
+        }
+        return null;
+    }
+
+    static String extractObject(String json, int start) {
+        if (json == null || start < 0 || start >= json.length() || json.charAt(start) != '{') return null;
+        int depth = 0;
+        boolean inStr = false, esc = false;
+        for (int i = start; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (inStr) {
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') inStr = false;
+            } else {
+                if (c == '"') inStr = true;
+                else if (c == '{') depth++;
+                else if (c == '}') {
                     depth--;
                     if (depth == 0) return json.substring(start, i + 1);
                 }
@@ -275,40 +582,43 @@ public final class PbCrypto {
         return null;
     }
 
-    static String jsonField(String json, String field) {
-        String pat = "\"" + field + "\":";
+    static int jsonIntField(String json, String field, int def) {
+        String pat = "\"" + field + "\"";
         int i = json.indexOf(pat);
-        if (i < 0) return null;
-        i += pat.length();
-        if (i >= json.length() || json.charAt(i) != '"') return null;
-        int j = i + 1;
-        StringBuilder sb = new StringBuilder();
-        while (j < json.length()) {
-            char c = json.charAt(j);
-            if (c == '\\') {
-                if (j + 1 < json.length()) sb.append(json.charAt(j + 1));
-                j += 2;
-                continue;
-            }
-            if (c == '"') break;
-            sb.append(c);
-            j++;
-        }
-        return sb.toString();
+        if (i < 0) return def;
+        i = json.indexOf(':', i + pat.length());
+        if (i < 0) return def;
+        i++;
+        while (i < json.length() && Character.isWhitespace(json.charAt(i))) i++;
+        int start = i;
+        while (i < json.length() && Character.isDigit(json.charAt(i))) i++;
+        if (i == start) return def;
+        try { return Integer.parseInt(json.substring(start, i)); } catch (Exception e) { return def; }
     }
 
-    /** 明文通常是 {"paste":"..."}，抽出 paste 并做 JSON 反转义 */
-    static String extractPasteField(String text) {
-        String pat = "\"paste\"";
-        int i = text.indexOf(pat);
-        if (i < 0) return null;
-        i = text.indexOf(':', i + pat.length());
-        if (i < 0) return null;
-        i++;
-        while (i < text.length() && Character.isWhitespace(text.charAt(i))) i++;
-        if (i >= text.length() || text.charAt(i) != '"') return null;
-        i++;
+    static String jsonField(String json, String field) {
+        if (json == null) return null;
+        String pat = "\"" + field + "\"";
+        int i = json.indexOf(pat);
+        while (i >= 0) {
+            int colon = i + pat.length();
+            while (colon < json.length() && Character.isWhitespace(json.charAt(colon))) colon++;
+            if (colon < json.length() && json.charAt(colon) == ':') {
+                int j = colon + 1;
+                while (j < json.length() && Character.isWhitespace(json.charAt(j))) j++;
+                if (j < json.length() && json.charAt(j) == '"') {
+                    return readJsonString(json, j + 1);
+                }
+                return null;
+            }
+            i = json.indexOf(pat, i + pat.length());
+        }
+        return null;
+    }
+
+    private static String readJsonString(String text, int start) {
         StringBuilder sb = new StringBuilder();
+        int i = start;
         while (i < text.length()) {
             char c = text.charAt(i);
             if (c == '\\') {
@@ -339,5 +649,10 @@ public final class PbCrypto {
             i++;
         }
         return sb.toString();
+    }
+
+    /** 兼容旧测试与单测调用 */
+    static String extractPasteField(String text) {
+        return jsonField(text, "paste");
     }
 }

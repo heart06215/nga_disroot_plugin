@@ -1,182 +1,112 @@
 ﻿# NGA 网页文本转译（disroot / PrivateBin）
 
-把 NGA 帖子里那些"点开才能看"的 disroot 加密外链，**直接解密并把正文显示在评论下方**。不用跳浏览器，不用手动复制密码。
+把 NGA 帖子里那些"点开才能看"的 disroot / PrivateBin 加密外链，**直接解密并把正文显示在评论下方**。不用跳浏览器，不用手动复制密码。
 
-> 当前版本 **v0.1**。个人自用工具，与 NGA 官方无关。请遵守所在地区法律法规与论坛规则。
+> 当前版本 **v0.2.0**。个人自用工具，与 NGA 官方无关。请遵守所在地区法律法规与论坛规则。
 
 ## 功能
 
-- **自动识别**：按 `?<16位ID>#<base58密钥>` 指纹匹配，域名被插字、吞字、写成全角都能认出来
-- **本地解密**：PBKDF2-SHA256 + AES-256-GCM 全部在设备上完成，密文与密码不出本机
-- **多链接**：同一楼层最多 300 条，一页最多 600 张卡片；超出时明确提示，不再静默截断
-- **解析加速**：优先尝试无密码、相同 URL 并发合并、HTTP keep-alive 复用连接，首次扫描不再逐个克隆楼层 DOM
-- **折叠内容**：直接读取 `display:none` 的隐藏文本，不需要先点"展开"；楼层内和独立楼中楼容器都会扫描
-- **支持站点**：`bin.disroot.org`、`paste.disroot.org`、`paste.to`（PrivateBin v2）
-- **默认 800 字**：卡片显示前 800 字，点"展开全文"看全部；可在设置里改为 800 / 3000 / 8000 字
-- **直接显示全文**：设置面板顶部有醒目的开关，开启后卡片不再折叠，直接展示完整正文
-- **默认白色**：新安装默认使用浅色纸张样式；需要深色时再手动开夜色模式
-- **夜色模式**：卡片右上角 ☾ 按钮，点一下全局切换，选择会记住
-- **密码记忆（按帖子隔离）**：支持「后面的密码全都是 xx」这类声明；记住的密码只在本帖复用，换帖不会带入
-- **手动密码**：解析失败时可点"输入密码"，确定后只在本帖内自动尝试该密码
-- **失败可恢复**：解析失败显示原因，并提供"输入密码""重新解析""打开原链"；服务维护提示里还能一键重新解析所有失败项
-- **自动重试**：网络/维护等瞬时错误自动重试 5 次，其他失败自动重试 2 次；手动"重新解析"会重置重试计数
-- **设置面板**：卡片右上角 ⚙ 可打开设置，包含 GitHub 仓库地址、直接显示全文、夜色、预览长度、清理解密缓存、清除密码记忆
-- **不动原文**：只在楼层下方插入卡片，原评论里的链接与文字保持原样
-- **未适配提示**：NGA 版本与开发目标不一致时，页面顶部显示提示；9.9.x 版本不误报
-- **退出即清理**：离开帖子时自动清空解密正文缓存；密码记忆仍可在设置里手动清除
+- **全格式支持**：支持 **PrivateBin v2**（AES-256-GCM）与 **旧版 PrivateBin v1 / SJCL**（AES-CCM/GCM），盘活 2022 年前老帖
+- **多站点与自定义域名**：内置 `bin.disroot.org`、`paste.disroot.org`、`paste.to`、`privatebin.net`、`paste.mozilla.org`、`bin.idrix.fr`，支持在设置里添加个人信任的自建站点
+- **Markdown 与图片附件**：支持纯 DOM 安全渲染 Markdown（防 XSS），支持内联预览加密图片附件并提供下载
+- **自动识别**：按 `?<16位ID>#<密钥>` 指纹匹配，域名被插字、吞字、写成全角都能认出来
+- **本地解密**：PBKDF2-SHA256 + AES-GCM/CCM 全部在设备本地完成，密文与密码不出本机
+- **永久缓存（无上限，手动清理）**：解密结果永久保存在本机应用私有目录，重复浏览瞬时秒开；可在插件设置中查看占用并一键清理
+- **智能密码匹配与联动**：支持 `密码/口令/提取码/暗号`、中文密码、单楼多密码就近匹配，以及「后面的密码全都是 xx」声明；按帖子 `tid` 精准隔离，输对一次密码自动联动解锁同帖其他失败卡片
+- **阅读与主题**：默认浅色卡片；支持 **浅色 / 深色 / 跟随系统**、字号调节（14 / 15 / 17px）、预览长度（800 / 3000 / 8000 字）、直接显示全文开关、长文“展开全文 / 收起正文”切换
+- **失败恢复与自动重试**：瞬时网络错误自动重试 5 次，其他失败自动重试 2 次；提供输入密码、重新解析、打开原链
+- **未适配提示**：NGA 版本与开发目标不一致时顶部显示提示；9.9.x 版本不误报
 
-## 安装
+## 一键安装（按平台自动适配）
 
-### 方式一：一键安装器 APK（推荐）
+打开 **[一键下载引导页](https://heart06215.github.io/nga_disroot_plugin/)**（源码见 [`docs/index.html`](docs/index.html)，自动识别 Android / iOS / 电脑，并提供国内镜像切换）。
 
-下载 `NGAExt-OneClick-Installer-v0.1.apk`，安装后点一次 **“一键安装 / 更新 NGA 插件”**：
+### 方式一：Android 一键安装器 APK（免 Root，推荐）
 
-1. 安装器读取你手机上已安装的官方 NGA
-2. 在本机打上插件并生成补丁包
-3. 自动打开系统卸载确认，卸载官方 NGA（首次会清一次登录）
-4. 卸载完成后自动打开系统安装确认，安装打好插件的 NGA
-5. 打开 NGA 即可使用
+下载 `NGAExt-OneClick-Installer-v0.2.0.apk`，安装后点 **“一键安装 NGA 插件”**：
 
-首次从官方版切换必须先卸载，登录会丢一次；之后如果已经装的是同一密钥的改版，一键更新会直接覆盖安装，通常保留登录。
+1. 安装器自动体检本机 NGA 环境（版本、签名、是否 Split APK）
+2. 后台前台服务保活现场打包，切出桌面不中断
+3. 首次从官方版切换会自动拉起系统卸载确认（登录会清一次），卸载完成毫秒级自动拉起系统安装确认
+4. **后续更新插件无需重装安装器**：点 **“检查在线更新（60KB 模块热更）”**，仅下载 ~60KB 模块并校验 SHA-256，**3 秒原地热更新且保留登录**
+5. 官方 NGA 出新版时，也可直接用 **“选择本地官方 APK 打补丁”** 或把 `.apk` 分享给安装器直接打包
 
-安装器不包含 NGA 官方安装包，只在你本机现场生成补丁。生成后会校验补丁包的包名和版本与原 NGA 一致；包名/版本不一致会停止安装，其他结构差异会写进日志提示。
+### 方式二：Android Root / LSPosed 模块（免改包）
 
-### 方式二：手动（已 root / 已装 LSPosed）
+安装 `NGAExt-Module-v0.2.0.apk`（~60KB）并在 LSPosed 中启用——模块已声明 `xposedscope` 自动作用域 `gov.pianzong.androidnga`，保留官方签名，后续可直接覆盖升级且正常使用官方内更新。
 
-把 `NGAExt-Module-v0.1.apk` 装进 LSPosed，作用域勾选 `gov.pianzong.androidnga`，重启 NGA。这样保留官方安装包，不需要卸载。
+### 方式三：PC 网页端 / iOS Safari 免越狱 / 安卓浏览器（3 秒安装）
 
-### 方式三：安装器（仅源码构建/开发用）
+安装 [`userscript/ngaext.user.js`](userscript/ngaext.user.js)：
+- **电脑浏览器**：装好 Tampermonkey / Violentmonkey 后点击脚本即可 3 秒安装，支持 `bbs.nga.cn`、`nga.178.com`、`ngabbs.com`、`g.nga.cn`
+- **iOS 免越狱**：在 App Store 安装免费 Safari 扩展 **Stay** 或 **Userscripts**，启用后导入脚本即可在 Safari 逛 NGA 生效，无需越狱或电脑签名
+- **Android 浏览器**：支持 Via / Kiwi / Firefox 等扩展脚本的浏览器同样适用
 
-`ngaext-installer` 的源码仍保留，用于从已安装的 NGA 现场生成补丁；普通使用不需要它。电脑版安装器也不再作为主要分发方式。
+### 方式四：iOS 越狱 Tweak（Theos 工程）
 
-## 使用
-
-进入任意帖子，楼层里有 disroot 外链时会自动出现卡片：
-
-```
-┌──────────────────────────────────┐
-│ ◆ 网页文本已转译到此处  外链1/3 ☾ ⚙ │
-│ （正文，默认 800 字）              │
-│ [ 展开全文（共 15367 字） ]        │
-│ 已本地解密  bin.disroot.org·15367字 │
-│ 复制  原链                        │
-└──────────────────────────────────┘
-```
-
-- **☾ / ☀**：切换夜色模式，点任意一张卡即可全局生效
-- **⚙**：打开设置面板，查看 GitHub 仓库、开启"直接显示全文"、调整预览长度、清理解密缓存/密码记忆
-- **直接显示全文**：设置顶部醒目开关；开启后当前和后续卡片都不再折叠
-- **展开全文**：仅在正文超过当前预览长度（默认 800 字）且未开启"直接显示全文"时出现
-- **复制**：复制完整正文
-- **原链**：用浏览器打开原始链接
-- 解析失败时按钮为 **输入密码** / **重新解析** / **打开原链**；顶部维护提示还提供“重新解析失败项”
+`ios-tweak/` 提供完整的越狱插件工程（已同步共享 JS 核心、支持 v1/v2 解密与 `NSURLSessionTaskDelegate` 安全重定向校验），未在实机验证，可在 macOS 下用 Theos 编译部署。
 
 ## 隐私与安全
 
 | 项 | 说明 |
 |---|---|
-| 解密位置 | 全部在设备本地，使用系统自带的 JCE |
+| 解密位置 | 全部在设备本地（Android 原生 JCE / 浏览器 WebCrypto） |
 | 数据上传 | 无。不采集、不上报、无统计 |
-| 密码 | 优先取评论里写的密码，其次用「后面的密码全都是 xx」这类声明，再试本帖内见过的密码；只在本机保存候选，不联网 |
-| 缓存 | 解密结果存在 App 缓存目录，用于二次访问加速；退出帖子自动清理，也可在设置里立即清理 |
-| 网络 | 只访问密文所在的 paste 站点，请求的就是你看到的那个链接 |
+| 安全防护 | 仅允许 HTTPS、重定向严格校验白名单域名、8MB 响应体上限、10MB 解压炸弹拦截、WebView 注入范围收敛（跳过第三方外链与广告页） |
+| 缓存 | 解密正文永久保存在本机（不设上限），可在插件设置面板随时手动清理 |
+| 密码 | 按帖子 `tid` 隔离保存在本机，不联网 |
 
-> 电脑版安装器会在 `%TEMP%\NGAExt-cache` 暂存一份官方 APK（7 天自动失效），用于更新插件时不必先卸了重装官方版。删除该目录即可立刻清除。
+## 构建与发布
 
-## 兼容性
-
-| 项 | 状态 |
-|---|---|
-| NGA 客户端 | 9.9.69 实测通过；9.9.x 理论兼容 |
-| Android | 一键 APK 9.0+（沿用 NGA 官方 minSdk 28）；模块 5.0+（需 Xposed/LSPatch）；12（MuMu，ARM 转译）实测；720×1280 / 864×1920 / 1600×2560 布局通过；8/15 静态适配未实机 |
-| ABI | NGA 官方 APK 仅 `arm64-v8a`；x86 设备需 ARM 转译（MuMu 可用，纯 x86 AVD 无法运行 NGA） |
-| 运行方式 | 补丁版（免 root）/ LSPosed（需 root） |
-| PrivateBin | v2 格式（2022 年后）已支持；支持 `bin.disroot.org`、`paste.disroot.org`、`paste.to`；**v1（2022 年前）暂不支持**，会给出明确提示 |
-| Android 11+ | 安装器已声明 NGA 包可见性（`<queries>`），可正常读取已安装的 NGA |
-| Android 15/16 | 可运行；**16KB 页大小**的设备需要新版 LSPatch（当前 0.6 的原生库为 4KB 对齐） |
-| iOS | 不适用 Xposed；提供越狱 tweak 工程 `ios-tweak/`（Theos，未实机验证），也可另做 Safari 用户脚本 |
-| 未验证 | 更低版本 NGA、鸿蒙、各厂商定制 ROM |
-
-## 常见问题
-
-**Q：更新 NGA 时提示"更新被插件挡住了"？**
-A：官方版签名和改版不同，系统不允许直接覆盖。先卸载改版，装官方新版，再重新运行安装器；插件自身的模块更新可以直接覆盖，不需要卸载。
-
-**Q：卸载会不会丢登录？**
-A：只有从官方版切到改版、或签名不匹配时才需要卸载，会清空登录。之后用同一安装方式的模块更新会保留数据；安装器不会额外备份用户空间。
-
-**Q：一键安装器会丢登录吗？**
-A：首次从官方版切换必须先卸载，登录会丢一次；之后已经装的是同密钥改版时，一键更新会直接覆盖安装，通常保留数据。若服务端把旧会话判失效，只能重新登录。
-
-**Q：为什么有的链接解不开？**
-A：三类原因：密文已被服务器删除/过期；密钥被删掉字符（信息已丢失）；旧版 v1 格式（暂不支持）。
-
-**Q：杀毒软件报毒？**
-A：安装器内含 adb 与自解压结构，容易被启发式误报。可自行用 `build.ps1` 从源码构建。
-
-**Q：支持 Mac / Linux 吗？**
-A：电脑版目前仅 Windows。手动方式（LSPosed）跨平台通用。
-
-## 构建
-
-需要 JDK 17、Android SDK、Gradle，以及 `tools/lspatch.jar`（从 [LSPatch Releases](https://github.com/LSPosed/LSPatch/releases) 下载）。
-
-手机安装器需要 `ngaext-installer/app/src/main/assets/default.bks`（与电脑端 LSPatch 默认签名密钥一致）。该密钥**不随仓库分发**；自行构建时请放入你自己的密钥。
-
-Release 工作流通过仓库 Secret `DEFAULT_BKS_BASE64`（`default.bks` 的 base64）注入签名材料；没有该 Secret 时发布任务会明确失败。普通 CI 只做编译和测试，不需要密钥。
+版本号统一维护在根目录 [`version.properties`](version.properties)；前端共享逻辑位于 `shared/`，通过 `scripts/build-js.mjs` 同步生成 Android、iOS、Userscript 三端产物。
 
 ```powershell
-# 模块（Xposed）
-cd ngaext
-gradle assembleDebug
+# 1. 从 shared/ 同步生成三端 JS 产物
+node scripts/build-js.mjs
 
-# 一键 APK：用官方 NGA APK + 模块现场合并
-# 官方 APK 需自备，仓库不包含 NGA 官方安装包
-java -jar ..\tools\lspatch.jar .\official-nga.apk `
-  -m .\app\build\outputs\apk\debug\app-debug.apk `
-  -o ..\dist -l 2 --force
+# 2. 运行 JS 单元测试与 DOM 回归测试
+npm test --if-present
+node tests/js_core.mjs
+node tests/dom_fixtures.mjs
 
-# 手机安装器 APK（仅开发/现场补丁）
-cd ..\ngaext-installer
-gradle assembleDebug
+# 3. 构建并测试 Android 模块（需要 JDK 17、Android SDK、Gradle 8.7）
+gradle -p ngaext testDebugUnitTest assembleDebug
 
-# 电脑一键包（自动 jlink 运行时 + 打包自解压 EXE）
-.\build.ps1 -Version 0.1 `
-  -JdkPath "C:\Program Files\Java\jdk-17" `
-  -SdkPath "$env:LOCALAPPDATA\Android\Sdk" `
-  -GradlePath "C:\gradle\bin\gradle.bat" `
-  -GradleUserHome "$env:USERPROFILE\.gradle"
+# 4. 构建手机端一键安装器（需要 ngaext-installer/app/src/main/assets/default.bks）
+gradle -p ngaext-installer assembleDebug
 ```
+
+### Release 固定签名 Secrets（GitHub Actions）
+
+为了确保每次 Release 更新可以直接覆盖安装而不掉登录，[`.github/workflows/release.yml`](.github/workflows/release.yml) 需要配置以下仓库 Secrets：
+
+- `DEFAULT_BKS_BASE64`：`ngaext-installer/app/src/main/assets/default.bks` 的 Base64
+- `RELEASE_KEYSTORE_BASE64`：Release 签名 keystore 文件的 Base64
+- `RELEASE_STORE_PASSWORD`：keystore 密码
+- `RELEASE_KEY_ALIAS`：签名密钥别名
+- `RELEASE_KEY_PASSWORD`：密钥密码
 
 ### 目录结构
 
 ```
-ngaext/             Android 模块（Xposed）
-ngaext-installer/   手机端安装器 App
-installer/          电脑安装器源码（bat / ps1 / 自解压 stub）
-ios-tweak/          iOS 越狱 tweak（Theos 骨架，未实机验证）
-tests/              Node 解密/识别回归测试
-.github/workflows/  CI（编译模块/安装器 + JS 测试）
-build.ps1           电脑端一键打包
-tools/lspatch.jar   第三方：LSPatch（不随仓库分发）
-dist/               构建产物
+shared/             三端共享 JS 核心（PrivateBin v1/v2 + UI + 平台适配器）
+scripts/build-js.mjs 共享 JS 构建与 --check 同步校验脚本
+userscript/         生成的跨平台浏览器用户脚本 (ngaext.user.js)
+docs/index.html     GitHub Pages 智能一键下载引导页
+ngaext/             Android Xposed 模块
+ngaext-installer/   手机端一键安装器 2.0（支持 60KB 热更新）
+installer/          电脑端打包脚本源码
+ios-tweak/          iOS 越狱 tweak（Theos 工程）
+tests/              Node 加密/识别/DOM 回归测试
+version.properties  全局统一版本号
 ```
 
 ## 许可证
 
 本项目以 **GPL-3.0** 发布，全文见 `LICENSE`。
 
-第三方组件：
-
-| 组件 | 许可证 | 用途 |
-|---|---|---|
-| LSPatch | GPL-3.0 | 合并模块（内置在安装器里） |
-| Android SDK Platform-Tools (adb) | Apache-2.0 | 电脑端连接设备 |
-| Microsoft OpenJDK 17 | GPL-2.0 with Classpath Exception | 电脑端精简运行时 |
-
 ## 免责声明
 
 - 本工具仅把用户自己有权查看的密文在本地解密并排版，不破解、不绕过任何访问控制
 - 使用者应自行确保所查看内容的合法性与授权
 - 因使用本工具产生的一切后果由使用者承担
-

@@ -2,7 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
-// JS 源码只在 assets/ngaext.js 维护；构建时自动生成 JsSource.java，避免两份代码不同步。
+def verProps = new Properties()
+file('../../version.properties').withInputStream { verProps.load(it) }
+def appVersionCode = verProps.getProperty('VERSION_CODE', '2').toInteger()
+def appVersionName = verProps.getProperty('VERSION_NAME', '0.2.0')
+
 def jsAsset = file('src/main/assets/ngaext.js')
 def jsGenDir = layout.buildDirectory.dir('generated/js')
 
@@ -20,13 +24,29 @@ android {
         applicationId "com.ngaext"
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName "0.1"
+        versionCode appVersionCode
+        versionName appVersionName
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('RELEASE_STORE_FILE')
+            if (ksPath != null && !ksPath.isEmpty() && file(ksPath).isFile()) {
+                storeFile file(ksPath)
+                storePassword System.getenv('RELEASE_STORE_PASSWORD') ?: ''
+                keyAlias System.getenv('RELEASE_KEY_ALIAS') ?: 'key0'
+                keyPassword System.getenv('RELEASE_KEY_PASSWORD') ?: (System.getenv('RELEASE_STORE_PASSWORD') ?: '')
+            }
+        }
     }
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            def ksPath = System.getenv('RELEASE_STORE_FILE')
+            def hasReleaseKey = (ksPath != null && !ksPath.isEmpty() && file(ksPath).isFile())
+            signingConfig = hasReleaseKey ? signingConfigs.release : signingConfigs.debug
         }
     }
 

@@ -27,6 +27,29 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Verify shared JS build is up to date
+        run: node scripts/build-js.mjs --check
+
+      - name: Check generated JavaScript syntax
+        run: |
+          node --check ngaext/app/src/main/assets/ngaext.js
+          node --check ios-tweak/ngaext.js
+          node --check userscript/ngaext.user.js
+
+      - name: Install JS test dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run JS crypto/detection tests
+        run: node tests/js_core.mjs
+
+      - name: Run NGA DOM fixture tests
+        run: node tests/dom_fixtures.mjs
+
       - name: Build Xposed module
         run: gradle -p ngaext assembleDebug --no-daemon
 
@@ -35,22 +58,3 @@ jobs:
 
       - name: Build installer
         run: gradle -p ngaext-installer assembleDebug --no-daemon
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install JS test dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Check injected JavaScript syntax
-        run: |
-          node --check ngaext/app/src/main/assets/ngaext.js
-          node --check ios-tweak/ngaext.js
-
-      - name: Run JS crypto/detection tests
-        run: node tests/js_core.mjs
-
-      - name: Run NGA DOM fixture tests
-        run: node tests/dom_fixtures.mjs

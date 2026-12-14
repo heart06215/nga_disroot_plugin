@@ -9,30 +9,37 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.Arrays;
-import java.util.Comparator;
 
-/** 解密结果磁盘缓存：PrivateBin 内容不可变，重复访问应瞬时返回。 */
+/** 解密结果永久磁盘缓存：原子写入、不设数量上限、仅在用户手动清理时删除。 */
 final class DiskCache {
 
     private static final String TAG = "ngaext";
-    private static final int MAX_FILES = 150;
 
     private DiskCache() {}
 
+    private static void logWarn(String msg, Throwable t) {
+        try {
+            Log.w(TAG, msg, t);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static File dir(Context ctx) {
-        File d = new File(ctx.getCacheDir(), "ngaext");
+        if (ctx == null) return null;
+        File d = new File(ctx.getFilesDir(), "ngaext_cache");
         if (!d.exists() && !d.mkdirs()) return null;
         return d;
     }
 
     static String get(Context ctx, String url) {
-        if (ctx == null) return null;
+        return getInDir(dir(ctx), url);
+    }
+
+    static String getInDir(File d, String url) {
+        if (d == null || url == null) return null;
+        File f = new File(d, key(url) + ".json");
+        if (!f.exists()) return null;
         try {
-            File d = dir(ctx);
-            if (d == null) return null;
-            File f = new File(d, key(url) + ".json");
-            if (!f.exists()) return null;
             byte[] b;
             try (FileInputStream in = new FileInputStream(f);
                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -41,37 +48,66 @@ final class DiskCache {
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 b = out.toByteArray();
             }
-            f.setLastModified(System.currentTimeMillis());
-            return new String(b, StandardCharsets.UTF_8);
+            String s = new String(b, StandardCharsets.UTF_8).trim();
+            if (!s.startsWith("{") || !s.endsWith("}")) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                return null;
+            }
+            return s;
         } catch (Throwable t) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
             return null;
         }
     }
 
     static void put(Context ctx, String url, String payload) {
-        if (ctx == null) return;
+        putInDir(dir(ctx), url, payload);
+    }
+
+    static void putInDir(File d, String url, String payload) {
+        if (d == null || url == null || payload == null) return;
+        if (!d.exists() && !d.mkdirs()) return;
+        String k = key(url);
+        File tmp = new File(d, k + ".tmp." + Thread.currentThread().getId());
+        File target = new File(d, k + ".json");
         try {
-            File d = dir(ctx);
-            if (d == null) return;
-            File f = new File(d, key(url) + ".json");
-            try (FileOutputStream out = new FileOutputStream(f)) {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
                 out.write(payload.getBytes(StandardCharsets.UTF_8));
+                out.flush();
             }
-            trim(d);
+            if (target.exists() && !target.delete()) {
+                logWarn("disk cache delete old target failed", null);
+            }
+            if (!tmp.renameTo(target)) {
+                try (FileOutputStream out = new FileOutputStream(target)) {
+                    out.write(payload.getBytes(StandardCharsets.UTF_8));
+                }
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
         } catch (Throwable t) {
-            Log.w(TAG, "disk cache write failed: " + t);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            logWarn("disk cache write failed: " + t, t);
         }
     }
 
     /** 返回磁盘缓存 [文件数, 字节数] */
     static long[] stats(Context ctx) {
+        if (ctx == null) return new long[]{0, 0};
+        return statsInDir(new File(ctx.getFilesDir(), "ngaext_cache"));
+    }
+
+    static long[] statsInDir(File d) {
         long count = 0, bytes = 0;
         try {
-            File d = new File(ctx.getCacheDir(), "ngaext");
+            if (d == null) return new long[]{0, 0};
             File[] files = d.listFiles();
             if (files != null) {
                 for (File f : files) {
-                    if (f.isFile()) {
+                    if (f.isFile() && f.getName().endsWith(".json")) {
                         count++;
                         bytes += f.length();
                     }
@@ -82,11 +118,16 @@ final class DiskCache {
         return new long[]{count, bytes};
     }
 
-    /** 退出帖子时清空解密正文缓存 */
+    /** 设置面板里手动清理永久缓存（同时清理旧版 cacheDir 目录残留） */
     static void clear(Context ctx) {
         if (ctx == null) return;
+        clearInDir(new File(ctx.getFilesDir(), "ngaext_cache"));
+        clearInDir(new File(ctx.getCacheDir(), "ngaext"));
+    }
+
+    static void clearInDir(File d) {
+        if (d == null) return;
         try {
-            File d = new File(ctx.getCacheDir(), "ngaext");
             File[] files = d.listFiles();
             if (files != null) {
                 for (File f : files) {
@@ -95,23 +136,7 @@ final class DiskCache {
                 }
             }
         } catch (Throwable t) {
-            Log.w(TAG, "disk cache clear failed: " + t);
-        }
-    }
-
-    private static void trim(File d) {
-        File[] files = d.listFiles();
-        if (files == null || files.length <= MAX_FILES) return;
-        Arrays.sort(files, new Comparator<File>() {
-            @Override
-            public int compare(File a, File b) {
-                return Long.compare(a.lastModified(), b.lastModified());
-            }
-        });
-        int remove = files.length - MAX_FILES;
-        for (int i = 0; i < remove; i++) {
-            //noinspection ResultOfMethodCallIgnored
-            files[i].delete();
+            logWarn("disk cache clear failed: " + t, t);
         }
     }
 
@@ -120,7 +145,7 @@ final class DiskCache {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] h = md.digest(url.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < 12; i++) sb.append(String.format("%02x", h[i]));
+            for (int i = 0; i < 16; i++) sb.append(String.format("%02x", h[i]));
             return sb.toString();
         } catch (Exception e) {
             return Integer.toHexString(url.hashCode());

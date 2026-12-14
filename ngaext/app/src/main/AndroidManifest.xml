@@ -14,10 +14,13 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="把评论里的 disroot 链接正文解密后转译到评论下方" />
+            android:value="把评论里的 disroot / PrivateBin 链接正文解密后转译到评论下方" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/xposed_scope" />
 
     </application>
 
