@@ -3,128 +3,179 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>NGA 网页文本转译 · 一键安装</title>
+<title>NGA 帖子外链自动解密 · 下载中心</title>
 <style>
   :root {
     --bg: #FBF7F0; --card: #FFFDF8; --border: #D8BE84; --gold: #8A6A22;
-    --ink: #2F271C; --muted: #7C6A4D; --accent: #B08A32;
+    --ink: #2F271C; --muted: #7C6A4D; --soft: #FAF3E6;
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, "Noto Sans SC", "Segoe UI", sans-serif;
-    line-height: 1.65;
+    margin: 0; padding: 24px 16px 56px; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.7;
   }
   .wrap { max-width: 680px; margin: 0 auto; }
-  .hero {
-    background: linear-gradient(180deg, #FDF9F1, #FAF3E6);
-    border: 1px solid var(--border); border-radius: 14px; padding: 24px 22px;
-    box-shadow: 0 4px 18px rgba(160,120,40,.12);
+  .header {
+    text-align: center; margin-bottom: 20px;
   }
-  .badge {
-    display: inline-block; padding: 2px 10px; border-radius: 99px;
-    border: 1px solid var(--border); background: #FFFDF8; color: var(--gold);
-    font-size: 12px; font-weight: 600; margin-bottom: 8px;
+  .header h1 { margin: 0 0 8px; font-size: 25px; color: var(--ink); }
+  .header p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+  .mirror-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 16px; margin-bottom: 18px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   }
-  h1 { margin: 4px 0 8px; font-size: 24px; }
-  p.lead { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
-  .mirror-bar {
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-    margin-bottom: 16px; font-size: 13px; color: var(--muted);
-  }
+  .mirror-label { font-size: 13px; font-weight: 700; color: var(--gold); }
+  .mirror-btns { display: flex; gap: 6px; flex-wrap: wrap; }
   .mirror-btn {
-    padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px;
-    background: #FFFDF8; color: var(--gold); cursor: pointer; font-size: 12px;
+    padding: 5px 11px; border: 1px solid var(--border); border-radius: 7px;
+    background: var(--soft); color: var(--gold); cursor: pointer; font-size: 12px; font-weight: 600;
   }
-  .mirror-btn.on { background: var(--gold); color: #FFFDF8; }
-  .cta {
+  .mirror-btn.on { background: var(--gold); color: #FFFDF8; border-color: var(--gold); }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px; margin-bottom: 16px;
+    box-shadow: 0 2px 12px rgba(160,120,40,.08);
+  }
+  .card.primary {
+    background: linear-gradient(180deg, #FDF9F1 0%, #FAF3E6 100%);
+    border-width: 2px;
+    box-shadow: 0 4px 18px rgba(160,120,40,.14);
+  }
+  .tag {
+    display: inline-block; padding: 2px 9px; border-radius: 99px;
+    background: #FFFDF8; border: 1px solid var(--border);
+    color: var(--gold); font-size: 12px; font-weight: 700; margin-bottom: 8px;
+  }
+  .card.primary .tag { background: var(--gold); color: #FFFDF8; border-color: var(--gold); }
+  .card h2 { margin: 2px 0 6px; font-size: 19px; color: var(--ink); }
+  .desc { margin: 0 0 14px; font-size: 14px; color: var(--muted); }
+
+  .btn-primary {
     display: block; width: 100%; text-align: center; text-decoration: none;
     padding: 14px 18px; border-radius: 10px; font-size: 16px; font-weight: 700;
     background: linear-gradient(180deg, #C8A44D, #9E7928); color: #FFFDF8;
-    box-shadow: 0 3px 10px rgba(158,121,40,.28); margin-bottom: 10px;
+    box-shadow: 0 3px 10px rgba(158,121,40,.26); margin-bottom: 12px;
   }
-  .cta-sub { font-size: 12px; color: var(--muted); text-align: center; margin-bottom: 14px; }
+  .btn-secondary {
+    display: block; width: 100%; text-align: center; text-decoration: none;
+    padding: 11px 16px; border-radius: 9px; font-size: 15px; font-weight: 700;
+    background: var(--soft); border: 1px solid var(--border); color: var(--gold);
+    margin-bottom: 12px;
+  }
   .steps {
-    background: #FFFDF8; border: 1px dashed var(--border); border-radius: 10px;
-    padding: 12px 16px; font-size: 13px;
+    background: rgba(255,253,248,.85); border: 1px dashed var(--border);
+    border-radius: 10px; padding: 10px 14px; font-size: 13px; color: var(--ink);
   }
-  .steps ol { margin: 6px 0 0 18px; padding: 0; }
-  .section { margin-top: 20px; }
-  details {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px 16px; margin-bottom: 10px;
-  }
-  summary { cursor: pointer; font-weight: 700; color: var(--gold); font-size: 14px; }
-  .btn-inline {
-    display: inline-block; margin-top: 8px; padding: 8px 14px; border-radius: 7px;
-    border: 1px solid var(--border); background: #FAF3E6; color: var(--gold);
-    text-decoration: none; font-size: 13px; font-weight: 600;
-  }
-  footer { margin-top: 26px; text-align: center; font-size: 12px; color: var(--muted); }
+  .steps b { color: var(--gold); }
+  .steps ol { margin: 4px 0 0 18px; padding: 0; }
+  .steps li { margin: 2px 0; }
+  .tip { margin-top: 8px; font-size: 12px; color: var(--muted); }
+
+  footer { margin-top: 28px; text-align: center; font-size: 12px; color: var(--muted); }
   footer a { color: var(--gold); }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="hero">
-    <div class="badge" id="devBadge">正在识别设备…</div>
-    <h1>NGA 网页文本转译</h1>
-    <p class="lead">自动识别并本地解密帖子里的 disroot / paste.to / PrivateBin v1·v2 外链，直接显示在楼层下方，支持永久缓存与多密码记忆。</p>
-
-    <div class="mirror-bar">
-      <span>下载通道：</span>
-      <button class="mirror-btn on" data-mirror="" type="button">GitHub 直连</button>
-      <button class="mirror-btn" data-mirror="https://ghfast.top/" type="button">国内镜像 1</button>
-      <button class="mirror-btn" data-mirror="https://gh-proxy.com/" type="button">国内镜像 2</button>
-    </div>
-
-    <a class="cta" id="mainCta" href="#">加载中…</a>
-    <div class="cta-sub" id="mainSub"></div>
-    <div class="steps" id="mainSteps"></div>
+  <div class="header">
+    <h1>NGA 帖子外链自动解密</h1>
+    <p>把帖子里"点开才能看"的加密外链，直接显示在楼层下面，不用跳浏览器、不用手动复制密码。</p>
   </div>
 
-  <div class="section">
-    <details id="secAndroidApp">
-      <summary>Android 官方 App（免 Root 一键安装器）</summary>
-      <p style="font-size:13px;">适合使用官方 NGA 客户端且未 Root 的设备。安装器仅需装一次，后续插件更新可在 App 内 3 秒热更新且不掉登录。</p>
-      <a class="btn-inline dl-link" data-asset="installer" href="#">下载一键安装器 APK</a>
-    </details>
+  <div class="mirror-card">
+    <span class="mirror-label">下载线路（默认无需梯子）：</span>
+    <div class="mirror-btns">
+      <button class="mirror-btn on" data-mirror="https://ghfast.top/" type="button">国内高速 1（默认）</button>
+      <button class="mirror-btn" data-mirror="https://gh-proxy.com/" type="button">国内高速 2</button>
+      <button class="mirror-btn" data-mirror="" type="button">GitHub 原链</button>
+    </div>
+  </div>
 
-    <details id="secLsposed">
-      <summary>Android Root / LSPosed 模块（60KB，免改包）</summary>
-      <p style="font-size:13px;">已配置自动作用域 <code>gov.pianzong.androidnga</code>，安装并在 LSPosed 中启用即可，保留官方签名与更新。</p>
-      <a class="btn-inline dl-link" data-asset="module" href="#">下载 LSPosed 模块 APK</a>
-    </details>
+  <!-- 1. 安卓客户端（最顶部主推） -->
+  <div class="card primary">
+    <span class="tag">最多人用 · 免 Root</span>
+    <h2>安卓手机：NGA 客户端一键安装</h2>
+    <p class="desc">适合日常使用安卓官方 NGA App 的用户，装好安装器按提示点一次即可。</p>
+    <a class="btn-primary dl-link" data-asset="installer" href="#">下载安卓一键安装器（<span class="ver-txt">v0.2.0</span>）</a>
+    <div class="steps">
+      <b>怎么用（3 步）：</b>
+      <ol>
+        <li>手机上先装好官方版 NGA，再下载并安装上面的「安装器」</li>
+        <li>打开安装器点<b>「一键安装 NGA 插件」</b>，按系统弹窗确认即可</li>
+        <li>首次安装会重装一次 NGA（会清一次登录）；以后插件升级点<b>「在线更新」</b>3 秒完成，不会再掉登录</li>
+      </ol>
+    </div>
+  </div>
 
-    <details id="secUserscript">
-      <summary>PC 网页版 / iOS Safari 免越狱 / 安卓浏览器（3 秒安装）</summary>
-      <p style="font-size:13px;">PC 安装 Tampermonkey/Violentmonkey，iOS 在 App Store 安装 Stay 或 Userscripts 扩展后点击下方链接即可一键导入。</p>
-      <a class="btn-inline dl-link" data-asset="userscript" href="#">安装浏览器用户脚本 (.user.js)</a>
-    </details>
+  <!-- 2. 电脑浏览器 -->
+  <div class="card">
+    <span class="tag">电脑端 · 3 秒装好</span>
+    <h2>电脑网页版 NGA（Chrome / Edge / Firefox）</h2>
+    <p class="desc">平时在电脑浏览器逛 NGA 论坛直接用这个，不用装软件。</p>
+    <a class="btn-secondary dl-link" data-asset="userscript" href="#">一键安装浏览器脚本</a>
+    <div class="steps">
+      <b>怎么用（2 步）：</b>
+      <ol>
+        <li>浏览器先装一个免费扩展：<b>Tampermonkey（篡改猴）</b> 或 <b>Violentmonkey</b></li>
+        <li>点上面按钮确认「安装」，刷新 NGA 帖子页面即可生效</li>
+      </ol>
+    </div>
+  </div>
 
-    <details id="secIosJb">
-      <summary>iOS 越狱 Tweak（Theos 工程）</summary>
-      <p style="font-size:13px;">仓库 <code>ios-tweak/</code> 提供完整 Theos 越狱插件源码（<code>make clean package THEOS_PACKAGE_SCHEME=rootless</code>）。</p>
-      <a class="btn-inline" href="https://github.com/heart06215/nga_disroot_plugin/tree/main/ios-tweak" target="_blank" rel="noopener">查看 ios-tweak 源码</a>
-    </details>
+  <!-- 3. 苹果手机（免越狱） -->
+  <div class="card">
+    <span class="tag">iPhone / iPad · 免越狱</span>
+    <h2>苹果手机：Safari 浏览器直接用</h2>
+    <p class="desc">不用越狱、不用电脑签名，在苹果自带 Safari 浏览器里逛 NGA 就能自动解开。</p>
+    <a class="btn-secondary dl-link" data-asset="userscript" href="#">安装 Safari 脚本</a>
+    <div class="steps">
+      <b>怎么用（3 步）：</b>
+      <ol>
+        <li>在 App Store 免费下载扩展：<b>Stay</b> 或 <b>Userscripts</b></li>
+        <li>去手机「设置 → Safari 浏览器 → 扩展」里把刚装的扩展打开，并允许访问网站</li>
+        <li>点上面的「安装 Safari 脚本」导入，之后用 Safari 打开 NGA 帖子即可</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- 4. 安卓 Root / LSPosed -->
+  <div class="card">
+    <span class="tag">安卓进阶 · 已 Root</span>
+    <h2>安卓 LSPosed 模块（60KB 小包）</h2>
+    <p class="desc">手机已经装了 LSPosed 框架的用这个，完全不动官方 NGA 安装包，不掉登录。</p>
+    <a class="btn-secondary dl-link" data-asset="module" href="#">下载模块安装包（<span class="ver-txt">v0.2.0</span>）</a>
+    <div class="steps">
+      <b>怎么用：</b>
+      <ol>
+        <li>下载安装模块包后，打开 LSPosed 启用本模块（已自动勾选 NGA）</li>
+        <li>强行停止并重新打开 NGA 即可生效</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- 5. 苹果越狱 -->
+  <div class="card">
+    <span class="tag">小众备用</span>
+    <h2>苹果已越狱手机插件</h2>
+    <p class="desc">如果要在苹果越狱后的官方 NGA App 内直接使用，仓库内提供了越狱插件源码供自行打包。</p>
+    <a class="btn-secondary" href="https://github.com/heart06215/nga_disroot_plugin/tree/main/ios-tweak" target="_blank" rel="noopener">查看苹果越狱插件源码</a>
   </div>
 
   <footer>
-    开源协议 GPL-3.0 · <a href="https://github.com/heart06215/nga_disroot_plugin" target="_blank" rel="noopener">GitHub 仓库</a>
-    · <a href="https://github.com/heart06215/nga_disroot_plugin/releases" target="_blank" rel="noopener">全部 Release 版本</a>
+    完全在本地运行，不上传任何密码或浏览内容 ·
+    <a href="https://github.com/heart06215/nga_disroot_plugin" target="_blank" rel="noopener">项目主页</a> ·
+    <a href="https://github.com/heart06215/nga_disroot_plugin/releases" target="_blank" rel="noopener">历史版本</a>
   </footer>
 </div>
 
 <script>
 (function () {
   var REPO = 'heart06215/nga_disroot_plugin';
-  var DEFAULT_VER = 'v0.2.0';
-  var mirror = '';
-  var latestTag = DEFAULT_VER;
-
-  var ua = navigator.userAgent || '';
-  var isAndroid = /Android/i.test(ua);
-  var isIOS = /iPhone|iPad|iPod/i.test(ua);
+  var latestTag = 'v0.2.0';
+  var mirror = 'https://ghfast.top/';
 
   function rawUrl(assetKey) {
     if (assetKey === 'userscript') {
@@ -144,40 +195,11 @@
   function renderLinks() {
     var links = document.querySelectorAll('.dl-link');
     for (var i = 0; i < links.length; i++) {
-      var k = links[i].getAttribute('data-asset');
-      links[i].href = finalUrl(k);
+      links[i].href = finalUrl(links[i].getAttribute('data-asset'));
     }
-    var badge = document.getElementById('devBadge');
-    var cta = document.getElementById('mainCta');
-    var sub = document.getElementById('mainSub');
-    var steps = document.getElementById('mainSteps');
-
-    if (isAndroid) {
-      badge.textContent = '已识别设备：Android';
-      cta.textContent = '下载一键安装器 APK（' + latestTag + '）';
-      cta.href = finalUrl('installer');
-      sub.textContent = '免 Root · 本地现场打包 · 后续支持 60KB 模块 3 秒热更新不掉登录';
-      steps.innerHTML = '<b>3 步完成安装：</b><ol>' +
-        '<li>下载并安装「NGA 转译安装器」</li>' +
-        '<li>打开后点「一键安装 NGA 插件」并按弹窗确认</li>' +
-        '<li>完成后打开 NGA 进入任意帖子即可生效</li></ol>';
-    } else if (isIOS) {
-      badge.textContent = '已识别设备：iPhone / iPad';
-      cta.textContent = '一键安装 Safari 用户脚本（免越狱）';
-      cta.href = finalUrl('userscript');
-      sub.textContent = '配合免费 Safari 扩展 Stay 或 Userscripts，无需电脑签名或越狱';
-      steps.innerHTML = '<b>3 步完成安装：</b><ol>' +
-        '<li>在 App Store 安装免费扩展 <b>Stay</b> 或 <b>Userscripts</b></li>' +
-        '<li>在 Safari 设置 → 扩展 中启用该扩展并允许访问 NGA</li>' +
-        '<li>点击上方按钮导入脚本，用 Safari 打开 NGA 帖子即生效</li></ol>';
-    } else {
-      badge.textContent = '已识别设备：电脑浏览器';
-      cta.textContent = '一键安装浏览器用户脚本（3 秒生效）';
-      cta.href = finalUrl('userscript');
-      sub.textContent = '支持 Chrome / Edge / Firefox（Tampermonkey / Violentmonkey）';
-      steps.innerHTML = '<b>2 步完成安装：</b><ol>' +
-        '<li>确保浏览器已安装 Tampermonkey（篡改猴）或 Violentmonkey</li>' +
-        '<li>点击上方按钮并确认「安装」，刷新 NGA 帖子即可使用</li></ol>';
+    var vers = document.querySelectorAll('.ver-txt');
+    for (var j = 0; j < vers.length; j++) {
+      vers[j].textContent = latestTag;
     }
   }
 
