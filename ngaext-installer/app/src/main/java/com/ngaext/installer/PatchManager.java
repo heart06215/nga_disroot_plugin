@@ -217,6 +217,7 @@ public final class PatchManager {
                 ZipEntry e = en.nextElement();
                 String name = e.getName();
                 if (name.equals("assets/lspatch/origin.apk")) originCopied = true;
+                if (name.equals("assets/lspatch/loader.dex")) continue;
                 if ((newModule != null || removeModule) && name.equals(MODULE_ENTRY)) continue;
                 if (removeModule && name.equals("assets/lspatch/modules/")) continue;
                 if (name.startsWith("META-INF/") && (
@@ -268,6 +269,15 @@ public final class PatchManager {
                 }
                 zout.closeEntry();
             }
+            // 用安装器内置的修复版 loader.dex 替换（避免多进程首次启动并发解压模块竞态）
+            ZipEntry loaderEntry = new ZipEntry("assets/lspatch/loader.dex");
+            alignEntry(counter.count, "assets/lspatch/loader.dex", loaderEntry);
+            zout.putNextEntry(loaderEntry);
+            try (InputStream loaderIn = ctx.getAssets().open("lspatch/loader.dex")) {
+                int n;
+                while ((n = loaderIn.read(buf)) > 0) zout.write(buf, 0, n);
+            }
+            zout.closeEntry();
         }
 
         ApkSigner.SignerConfig signerConfig = new ApkSigner.SignerConfig.Builder(

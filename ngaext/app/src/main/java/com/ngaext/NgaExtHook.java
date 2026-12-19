@@ -124,8 +124,8 @@ public class NgaExtHook implements IXposedHookLoadPackage {
                     WebView wv = (WebView) param.thisObject;
                     String url = firstStringArg(param.args);
                     if (isNgaThreadWebView(wv, url)) {
-                        // 不再立即重复 eval 整份 JS；只挂一个延迟兜底，onPageFinished 会取消并做唯一一次注入
-                        scheduleFallback(wv, 1800);
+                        // 这是一次新的文档加载：重置页面状态并挂延迟兜底，onPageFinished 会取消并做唯一一次注入
+                        resetPage(wv);
                     }
                 }
             }));
