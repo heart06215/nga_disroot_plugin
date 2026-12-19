@@ -131,6 +131,11 @@ function testDetection(plugin, label) {
   links.push('notes.henr.ee/untitled-t3j9wn');
   links.push('https://notes.henr.ee/8rjort');
   links.push('notes.henr.ee/untitled-4qcbwd11-20');
+  // 宽松规则：自定义 slug、短 ID、非 16 位 PrivateBin ID 也能识别
+  links.push('notes.henr.ee/custom-long-slug_2026');
+  links.push('notes.henr.ee/abcd');
+  links.push('https://bin.disroot.org/?deadbeef#' + '8'.repeat(44));
+  links.push('notes.henr.ee/paste');
   // NGA 楼层里隐藏外链后紧跟日期，不能把日期吃进密钥
   const dirtyKey1 = '5Ldu9wEiNxN3XLrRtf3XWxkgAXohozK6LRtV3bofbhiD';
   const dirtyKey2 = 'Dhjs9iugUumM1ZbbGMzcLvp9b8z22WTRXxJR8wiTgiSB';
@@ -138,7 +143,7 @@ function testDetection(plugin, label) {
   links.push('https://bin.disroot.org/?f93a891e433b23e1#' + dirtyKey2 + '2025-12-1');
 
   const out = plugin._dbg.links(links.join(' '));
-  assert(out.length === 60, label + ': expected 60 links, got ' + out.length);
+  assert(out.length === 63, label + ': expected 63 links, got ' + out.length);
   assert(out.includes('https://bin.disroot.org/?69cb70ebc95f4e44#' + dirtyKey1),
     label + ': date suffix not stripped from key1');
   assert(out.includes('https://bin.disroot.org/?f93a891e433b23e1#' + dirtyKey2),
@@ -148,6 +153,10 @@ function testDetection(plugin, label) {
   assert(out.includes('https://notes.henr.ee/untitled-t3j9wn'), label + ': henr note without scheme missing');
   assert(out.includes('https://notes.henr.ee/8rjort'), label + ': henr note with scheme missing');
   assert(out.includes('https://notes.henr.ee/untitled-4qcbwd'), label + ': henr note trailing date not trimmed');
+  assert(out.includes('https://notes.henr.ee/custom-long-slug_2026'), label + ': henr custom slug missing');
+  assert(out.includes('https://notes.henr.ee/abcd'), label + ': henr short id missing');
+  assert(!out.some((u) => u.includes('notes.henr.ee/paste')), label + ': reserved paste route should be ignored');
+  assert(out.includes('https://bin.disroot.org/?deadbeef#' + '8'.repeat(44)), label + ': short hex id missing');
   assert(!out.some((u) => u.includes('4qcbwd11-20')), label + ': henr note id swallowed trailing date');
   assert(plugin._dbg.expired('外链已失效（笔记不存在或已被删除）'), label + ': expired detection failed');
   assert(!plugin._dbg.expired('HTTP 502'), label + ': transient 502 marked expired');

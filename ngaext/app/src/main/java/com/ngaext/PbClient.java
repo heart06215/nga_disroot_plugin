@@ -66,7 +66,7 @@ public final class PbClient {
                 while (validPrefix < fragment.length() && b58.indexOf(fragment.charAt(validPrefix)) >= 0) {
                     validPrefix++;
                 }
-                if (validPrefix >= 40 && validPrefix < fragment.length()) {
+                if (validPrefix >= 20 && validPrefix < fragment.length()) {
                     fragment = fragment.substring(0, Math.min(validPrefix, 46));
                 } else {
                     throw new IllegalArgumentException("解密密钥包含无效 Base58 字符");
@@ -107,8 +107,12 @@ public final class PbClient {
             if (path == null) return null;
             while (path.startsWith("/")) path = path.substring(1);
             while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-            if (!path.matches("(?:[A-Za-z0-9_]+-)*[A-Za-z0-9]{6}")) return null;
-            return path;
+            if (!path.matches("[A-Za-z0-9_-]{3,64}")) return null;
+            String cleaned = path.replaceFirst("(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}$", "")
+                    .replaceFirst("\\d{1,2}-\\d{1,2}$", "");
+            if (cleaned.length() < 3) cleaned = path;
+            if (cleaned.equalsIgnoreCase("paste") || cleaned.equalsIgnoreCase("api")) return null;
+            return cleaned;
         } catch (Throwable t) {
             return null;
         }

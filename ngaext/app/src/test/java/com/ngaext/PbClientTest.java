@@ -35,6 +35,10 @@ public class PbClientTest {
         assertEquals("untitled-t3j9wn", PbClient.henrNoteId("https://notes.henr.ee/untitled-t3j9wn"));
         assertEquals("8rjort", PbClient.henrNoteId("https://notes.henr.ee/8rjort"));
         assertNull(PbClient.henrNoteId("https://notes.henr.ee/paste"));
+        assertNull(PbClient.henrNoteId("https://notes.henr.ee/api"));
+        assertEquals("custom-long-slug_2026", PbClient.henrNoteId("https://notes.henr.ee/custom-long-slug_2026"));
+        assertEquals("abc", PbClient.henrNoteId("https://notes.henr.ee/abc"));
+        assertEquals("untitled-4qcbwd", PbClient.henrNoteId("https://notes.henr.ee/untitled-4qcbwd11-20"));
         assertNull(PbClient.henrNoteId("https://evil.example/untitled-t3j9wn"));
 
         String json = "{\"title\":\"Untitled\",\"content\":\"# 标题\\n正文\",\"encryptionMethod\":null}";

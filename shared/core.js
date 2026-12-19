@@ -165,10 +165,11 @@
   function compactOf(text) { return normalizeWide(text).replace(/[^A-Za-z0-9?#]/g, ''); }
 
   // NGA 楼层 DOM 会把隐藏外链与紧随其后的日期拼在一起（如 #KEY2025-11-29），剥离日期尾巴
-  function stripTrailingDate(key) {
+  function stripTrailingDate(key, minLen) {
+    var min = minLen || 16;
     var out = String(key || '').replace(/(?:19|20)\d{2}-\d{1,2}-\d{1,2}$/, '');
     out = out.replace(/\d{1,2}-\d{1,2}$/, '');
-    return out.length >= 20 ? out : key;
+    return out.length >= min ? out : key;
   }
 
   function detectHost(beforeRaw, hosts) {
@@ -203,7 +204,7 @@
 
     // 1) 优先匹配保留 Base64 符号(+/=_- )的规范链接（兼容 PrivateBin v1 和常规链接）
     // PrivateBin 阅后即焚链接的密钥前缀为 "#-"，必须剥离，否则会被当成非法 Base58 字符
-    var v1Re = /\?([0-9a-fA-F]{16})#(-?)([A-Za-z0-9+/=_-]{20,64})/g;
+    var v1Re = /\?([0-9a-fA-F]{8,32})#(-?)([A-Za-z0-9+/=_-]{16,96})/g;
     var m;
     while ((m = v1Re.exec(norm)) !== null) {
       var id1 = m[1].toLowerCase();
@@ -222,7 +223,7 @@
     }
 
     // 2) 混淆/插字/全角字符容错匹配（v2 Base58 指纹）
-    var v2Re = /\?([0-9a-fA-F]{16})#([1-9A-HJ-NP-Za-km-z]{20,60})/g;
+    var v2Re = /\?([0-9a-fA-F]{8,32})#([1-9A-HJ-NP-Za-km-z]{16,80})/g;
     while ((m = v2Re.exec(compact)) !== null) {
       var id2 = m[1].toLowerCase();
       var key2 = m[2].substring(0, 46);
@@ -243,14 +244,14 @@
       out.push({ url: 'https://' + hostById[id] + '/?' + id + '#' + byId[id], pos: posById[id] || 0 });
     }
 
-    // 3) notes.henr.ee 新外链：notes.henr.ee/<6位ID>，允许 untitled- 等前缀
-    // 6 位 ID 后可能紧邻楼层日期（如 ...4qcbwd11-20），固定取 6 位避免把日期吃进 ID
-    var noteRe = /notes\.henr\.ee\/((?:[A-Za-z0-9_]+-)*[A-Za-z0-9]{6})/gi;
+    // 3) notes.henr.ee 新外链：允许自定义 slug / 不同长度，日期粘连自动剥离
+    var noteRe = /notes\.henr\.ee\/([A-Za-z0-9_-]{3,80})/gi;
     var seenNotes = {};
     var nm;
     while ((nm = noteRe.exec(norm)) !== null) {
       if (out.length >= MAX_LINKS_PER_BLOCK) break;
-      var noteId = nm[1];
+      var noteId = stripTrailingDate(nm[1], 3);
+      if (/^(paste|api)$/i.test(noteId)) continue;
       if (seenNotes[noteId]) continue;
       seenNotes[noteId] = true;
       out.push({ url: 'https://notes.henr.ee/' + noteId, pos: nm.index });
