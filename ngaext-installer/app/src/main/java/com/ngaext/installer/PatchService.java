@@ -22,6 +22,7 @@ public class PatchService extends Service {
 
     static final String EXTRA_MODULE_PATH = "module_path";
     static final String EXTRA_LOCAL_URI = "local_uri";
+    static final String EXTRA_REMOVE_PLUGIN = "remove_plugin";
 
     private static volatile WeakReference<PatchManager.Callback> activeCallback = new WeakReference<>(null);
     private static volatile boolean running = false;
@@ -45,6 +46,16 @@ public class PatchService extends Service {
         }
     }
 
+    public static void startRemovePlugin(Context ctx) {
+        Intent it = new Intent(ctx, PatchService.class);
+        it.putExtra(EXTRA_REMOVE_PLUGIN, true);
+        if (Build.VERSION.SDK_INT >= 26) {
+            ctx.startForegroundService(it);
+        } else {
+            ctx.startService(it);
+        }
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -53,7 +64,8 @@ public class PatchService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         ensureChannel();
-        Notification n = buildNotif("正在准备生成补丁包…");
+        boolean removePlugin = intent != null && intent.getBooleanExtra(EXTRA_REMOVE_PLUGIN, false);
+        Notification n = buildNotif(removePlugin ? "正在准备卸载插件…" : "正在准备生成补丁包…");
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } else {
@@ -71,7 +83,7 @@ public class PatchService extends Service {
             if (lu != null && !lu.isEmpty()) localUri = Uri.parse(lu);
         }
 
-        PatchManager.build(getApplicationContext(), customModule, localUri, new PatchManager.Callback() {
+        PatchManager.Callback serviceCb = new PatchManager.Callback() {
             @Override
             public void onLog(String line) {
                 updateNotif(line);
@@ -94,7 +106,12 @@ public class PatchService extends Service {
                 if (cb != null) cb.onError(message);
                 stopSelf();
             }
-        });
+        };
+        if (removePlugin) {
+            PatchManager.removePlugin(getApplicationContext(), serviceCb);
+        } else {
+            PatchManager.build(getApplicationContext(), customModule, localUri, serviceCb);
+        }
         return START_NOT_STICKY;
     }
 

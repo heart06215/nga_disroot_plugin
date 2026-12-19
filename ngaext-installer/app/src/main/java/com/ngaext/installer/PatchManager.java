@@ -179,7 +179,20 @@ public final class PatchManager {
 
     /** 只替换已安装改版里的模块 APK，再用同一密钥重签；3 秒完成且保留登录态 */
     static File updatePatchedModule(Context ctx, File installed, File newModule, File outDir) throws Exception {
-        File out = new File(outDir, "module-update.apk");
+        return repackageAndSign(ctx, installed, newModule, false, outDir,
+                "module-update.apk", "module-update-unsigned.apk");
+    }
+
+    /** 移除已安装改版里的插件模块并同签名重签，NGA 本体和登录数据保持不变 */
+    static File removeEmbeddedModule(Context ctx, File installed, File outDir) throws Exception {
+        return repackageAndSign(ctx, installed, null, true, outDir,
+                "plugin-removed.apk", "plugin-removed-unsigned.apk");
+    }
+
+    private static File repackageAndSign(Context ctx, File installed, File newModule,
+                                         boolean removeModule, File outDir,
+                                         String outName, String unsignedName) throws Exception {
+        File out = new File(outDir, outName);
         java.security.Security.setProperty("keystore.type", "BKS");
         KeyStore keyStore = KeyStore.getInstance("BKS");
         File ksFile = extractDefaultKeystore(ctx);
@@ -192,7 +205,7 @@ public final class PatchManager {
         X509Certificate[] certs = new X509Certificate[chain.length];
         for (int i = 0; i < chain.length; i++) certs[i] = (X509Certificate) chain[i];
 
-        File unsigned = new File(outDir, "module-update-unsigned.apk");
+        File unsigned = new File(outDir, unsignedName);
         CountingOutputStream counter = new CountingOutputStream(
                 new java.io.BufferedOutputStream(new FileOutputStream(unsigned), 1 << 16));
         try (ZipFile zin = new ZipFile(installed);
@@ -204,7 +217,8 @@ public final class PatchManager {
                 ZipEntry e = en.nextElement();
                 String name = e.getName();
                 if (name.equals("assets/lspatch/origin.apk")) originCopied = true;
-                if (newModule != null && name.equals(MODULE_ENTRY)) continue;
+                if ((newModule != null || removeModule) && name.equals(MODULE_ENTRY)) continue;
+                if (removeModule && name.equals("assets/lspatch/modules/")) continue;
                 if (name.startsWith("META-INF/") && (
                         name.equals("META-INF/MANIFEST.MF")
                                 || name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA"))) {
@@ -403,6 +417,65 @@ public final class PatchManager {
             throw new IllegalArgumentException("所选文件不是官方 NGA 安装包（gov.pianzong.androidnga）");
         }
         return out;
+    }
+
+    /** 一键卸载插件：剥离模块后同签名更新，只保留 NGA 本体和登录数据 */
+    public static void removePlugin(Context ctx, Callback cb) {
+        new Thread(() -> {
+            try {
+                System.setProperty("java.io.tmpdir", ctx.getCacheDir().getAbsolutePath());
+                EnvInfo env = inspectEnvironment(ctx);
+                if (!env.installed) {
+                    cb.onError("设备上未安装 NGA");
+                    return;
+                }
+                if (env.isSplitApk) {
+                    cb.onError("当前 NGA 是 Split APK，无法直接移除插件");
+                    return;
+                }
+                if (!env.hasLspatch) {
+                    cb.onError("当前 NGA 是官方原版，没有安装插件");
+                    return;
+                }
+                if (!env.hasModuleEntry) {
+                    cb.onError("当前 NGA 已经没有插件模块，无需重复卸载");
+                    return;
+                }
+                if (!env.signatureMatchesDefault) {
+                    cb.onError("当前 NGA 不是本安装器的补丁签名，无法保留登录直接更新");
+                    return;
+                }
+                File installed = targetApk(ctx);
+                if (!installed.canRead()) {
+                    cb.onError("无法读取 NGA 的安装包（系统限制）");
+                    return;
+                }
+                File outDir = new File(ctx.getCacheDir(), "patch");
+                if (!outDir.exists() && !outDir.mkdirs()) {
+                    cb.onError("无法创建输出目录");
+                    return;
+                }
+                File[] oldOutputs = outDir.listFiles();
+                if (oldOutputs != null) {
+                    for (File f : oldOutputs) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                    }
+                }
+                cb.onLog("正在从已安装 NGA 中移除插件模块（保留登录）…");
+                File result = removeEmbeddedModule(ctx, installed, outDir);
+                if (hasModuleEntry(result)) {
+                    throw new IllegalStateException("插件模块移除校验失败");
+                }
+                verifyOutput(ctx, installed, result, cb);
+                cb.onLog("插件已移除，签名保持一致: " + result.getName()
+                        + " (" + (result.length() / 1024 / 1024) + " MB)");
+                cb.onDone(result);
+            } catch (Throwable t) {
+                Log.e(TAG, "remove plugin failed", t);
+                cb.onError(String.valueOf(t.getMessage() == null ? t : t.getMessage()));
+            }
+        }, "remove-plugin").start();
     }
 
     public static void build(Context ctx, Callback cb) {

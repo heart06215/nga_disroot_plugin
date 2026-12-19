@@ -7,8 +7,6 @@ import android.webkit.WebView;
 
 import org.json.JSONObject;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Collections;
 import java.util.Locale;
@@ -29,12 +27,20 @@ public class NgaExtHook implements IXposedHookLoadPackage {
 
     private static final Map<WebView, Boolean> INJECTED =
             Collections.synchronizedMap(new WeakHashMap<WebView, Boolean>());
+    private static final Map<WebView, PageState> PAGE_STATES =
+            Collections.synchronizedMap(new WeakHashMap<WebView, PageState>());
+
+    private static final class PageState {
+        int generation;
+        boolean injected;
+        boolean destroyed;
+        Runnable pending;
+    }
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (!TARGET.equals(lpparam.packageName)) return;
         XposedBridge.log(TAG + "loaded in " + lpparam.packageName);
-        warmup();
         UpdateGuard.install(lpparam.classLoader, lpparam.appInfo);
 
         hookLoad("loadDataWithBaseURL", String.class, String.class, String.class, String.class, String.class);
@@ -42,6 +48,29 @@ public class NgaExtHook implements IXposedHookLoadPackage {
         hookLoad("loadUrl", String.class, java.util.Map.class);
         hookLoad("postUrl", String.class, byte[].class);
         hookLoad("loadData", String.class, String.class, String.class);
+
+        try {
+            XposedHelpers.findAndHookMethod(WebView.class, "destroy", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    WebView wv = (WebView) param.thisObject;
+                    if (wv == null) return;
+                    PageState st = PAGE_STATES.get(wv);
+                    if (st != null) {
+                        synchronized (st) {
+                            st.destroyed = true;
+                            if (st.pending != null) {
+                                try { wv.removeCallbacks(st.pending); } catch (Throwable ignored) {}
+                                st.pending = null;
+                            }
+                        }
+                    }
+                    INJECTED.remove(wv);
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "hook destroy failed: " + t);
+        }
 
         try {
             XposedHelpers.findAndHookMethod("android.webkit.WebViewClient", lpparam.classLoader,
@@ -53,6 +82,7 @@ public class NgaExtHook implements IXposedHookLoadPackage {
                             String url = (String) param.args[1];
                             if (isNgaThreadWebView(wv, url)) {
                                 ensureInterface(wv);
+                                resetPage(wv);
                             }
                         }
                     });
@@ -68,7 +98,7 @@ public class NgaExtHook implements IXposedHookLoadPackage {
                             WebView wv = (WebView) param.args[0];
                             String url = (String) param.args[1];
                             if (isNgaThreadWebView(wv, url)) {
-                                inject(wv);
+                                injectOnFinished(wv);
                             }
                         }
                     });
@@ -94,7 +124,8 @@ public class NgaExtHook implements IXposedHookLoadPackage {
                     WebView wv = (WebView) param.thisObject;
                     String url = firstStringArg(param.args);
                     if (isNgaThreadWebView(wv, url)) {
-                        inject(wv);
+                        // 不再立即重复 eval 整份 JS；只挂一个延迟兜底，onPageFinished 会取消并做唯一一次注入
+                        scheduleFallback(wv, 1800);
                     }
                 }
             }));
@@ -169,66 +200,114 @@ public class NgaExtHook implements IXposedHookLoadPackage {
         return out;
     }
 
-    private static volatile boolean warmed = false;
-
-    private void warmup() {
-        if (warmed) return;
-        warmed = true;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                String[] sites = {"https://bin.disroot.org/", "https://paste.to/"};
-                for (String site : sites) {
-                    HttpURLConnection c = null;
-                    try {
-                        c = (HttpURLConnection) new URL(site).openConnection();
-                        c.setRequestMethod("HEAD");
-                        c.setConnectTimeout(8000);
-                        c.setReadTimeout(8000);
-                        c.setRequestProperty("Connection", "keep-alive");
-                        c.getResponseCode();
-                        try {
-                            InputStream in = c.getInputStream();
-                            if (in != null) in.close();
-                        } catch (Throwable ignored) {
-                        }
-                    } catch (Throwable t) {
-                        XposedBridge.log(TAG + "warmup failed (" + site + "): " + t);
-                    } finally {
-                        if (c != null) c.disconnect();
-                    }
-                }
-                XposedBridge.log(TAG + "warmup ok");
+    private static PageState stateOf(WebView wv) {
+        synchronized (PAGE_STATES) {
+            PageState st = PAGE_STATES.get(wv);
+            if (st == null) {
+                st = new PageState();
+                PAGE_STATES.put(wv, st);
             }
-        }, "ngaext-warmup").start();
+            return st;
+        }
     }
 
-    private void inject(final WebView webView) {
-        if (webView == null) return;
-        ensureInterface(webView);
+    private static boolean isDestroyedSafe(WebView wv) {
+        if (wv == null) return true;
+        PageState st = PAGE_STATES.get(wv);
+        if (st == null) return false;
+        synchronized (st) {
+            return st.destroyed;
+        }
+    }
+
+    private static void resetPage(final WebView wv) {
+        if (wv == null || isDestroyedSafe(wv)) return;
+        final PageState st = stateOf(wv);
+        final int gen;
+        synchronized (st) {
+            if (st.pending != null) {
+                try { wv.removeCallbacks(st.pending); } catch (Throwable ignored) {}
+                st.pending = null;
+            }
+            st.generation++;
+            st.injected = false;
+            gen = st.generation;
+        }
+        scheduleFallback(wv, gen, 1800);
+    }
+
+    private static void scheduleFallback(final WebView wv, long delay) {
+        if (wv == null || isDestroyedSafe(wv)) return;
+        final PageState st = stateOf(wv);
+        final int gen;
+        synchronized (st) {
+            gen = st.generation;
+        }
+        scheduleFallback(wv, gen, delay);
+    }
+
+    private static void scheduleFallback(final WebView wv, final int gen, long delay) {
+        if (wv == null || isDestroyedSafe(wv)) return;
+        final PageState st = stateOf(wv);
+        synchronized (st) {
+            if (st.injected || st.generation != gen) return;
+            if (st.pending != null) {
+                try { wv.removeCallbacks(st.pending); } catch (Throwable ignored) {}
+            }
+            st.pending = new Runnable() {
+                @Override
+                public void run() {
+                    synchronized (st) {
+                        st.pending = null;
+                        if (st.generation != gen || st.injected) return;
+                    }
+                    claimAndInject(wv, st, gen);
+                }
+            };
+            try {
+                wv.postDelayed(st.pending, delay);
+            } catch (Throwable ignored) {
+                st.pending = null;
+            }
+        }
+    }
+
+    private static void injectOnFinished(final WebView wv) {
+        if (wv == null || isDestroyedSafe(wv)) return;
+        ensureInterface(wv);
+        final PageState st = stateOf(wv);
+        final int gen;
+        synchronized (st) {
+            if (st.injected) return;
+            if (st.pending != null) {
+                try { wv.removeCallbacks(st.pending); } catch (Throwable ignored) {}
+                st.pending = null;
+            }
+            gen = st.generation;
+        }
+        claimAndInject(wv, st, gen);
+    }
+
+    private static void claimAndInject(final WebView wv, final PageState st, final int gen) {
+        if (wv == null || isDestroyedSafe(wv)) return;
+        ensureInterface(wv);
+        synchronized (st) {
+            if (st.generation != gen || st.injected) return;
+            st.injected = true;
+            st.pending = null;
+        }
         final String prelude = versionPrelude();
-        webView.post(new Runnable() {
+        wv.post(new Runnable() {
             @Override
             public void run() {
+                if (isDestroyedSafe(wv)) return;
                 try {
-                    ensureInterface(webView);
-                    webView.evaluateJavascript(prelude + JsSource.SOURCE, null);
+                    wv.evaluateJavascript(prelude + JsSource.SOURCE, null);
                 } catch (Throwable t) {
                     XposedBridge.log(TAG + "inject failed: " + t);
                 }
             }
         });
-        webView.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    if (isNgaThreadWebView(webView, null)) {
-                        webView.evaluateJavascript(prelude + JsSource.SOURCE, null);
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-        }, 1500);
     }
 
     private static String versionPrelude() {

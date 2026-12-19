@@ -680,7 +680,7 @@
   var MAX_LINKS_PER_BLOCK = 300;
   var MAX_CARDS = 600;
   var TEXT_CAP = 200000;
-  var CONCURRENCY = 6;
+  var CONCURRENCY = 3;
   var AUTO_RETRY_TRANSIENT_MAX = 5;
   var AUTO_RETRY_OTHER_MAX = 2;
   var AUTO_RETRY_TRANSIENT_DELAYS = [1000, 2000, 4000, 8000, 12000];
@@ -2144,8 +2144,8 @@
     if (mutationTimer) clearTimeout(mutationTimer);
     mutationTimer = setTimeout(function () {
       mutationTimer = null;
-      scan();
-    }, 150);
+      if (!document.hidden) scan();
+    }, 350);
   }
 
   var autoStarted = false;
@@ -2155,7 +2155,7 @@
     try {
       new MutationObserver(onMutations).observe(document.body, { childList: true, subtree: true, characterData: true });
     } catch (e) {}
-    setInterval(scan, 3000);
+    setInterval(function () { if (!document.hidden) scan(); }, 8000);
   }
 
   var _scan = scan;

@@ -35,13 +35,18 @@ public class Bridge {
 
     private static final java.util.concurrent.ThreadPoolExecutor POOL =
             new java.util.concurrent.ThreadPoolExecutor(
-                    4, 4, 30L, java.util.concurrent.TimeUnit.SECONDS,
+                    3, 3, 30L, java.util.concurrent.TimeUnit.SECONDS,
                     new java.util.concurrent.LinkedBlockingQueue<Runnable>(128),
                     new java.util.concurrent.ThreadFactory() {
                         @Override
                         public Thread newThread(Runnable r) {
                             Thread t = new Thread(r, "ngaext-resolve");
                             t.setDaemon(true);
+                            try {
+                                android.os.Process.setThreadPriority(
+                                        android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                            } catch (Throwable ignored) {
+                            }
                             return t;
                         }
                     },

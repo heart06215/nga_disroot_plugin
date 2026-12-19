@@ -28,11 +28,12 @@ public class MainActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView envCard, status, log;
-    private Button btnBuild, btnHotUpdate, btnPickApk, btnOpenNga, btnUninstall, btnInstall;
+    private Button btnBuild, btnHotUpdate, btnPickApk, btnRemovePlugin, btnOpenNga, btnUninstall, btnInstall;
     private ProgressBar progress;
     private ScrollView pageView;
     private File patched;
     private boolean oneClickPending;
+    private boolean removePending;
     private File pendingInstall;
     private BroadcastReceiver uninstallReceiver;
     private int uninstallPolls;
@@ -47,13 +48,20 @@ public class MainActivity extends Activity {
             patched = apk;
             getPreferences(MODE_PRIVATE).edit().putString("patched", apk.getAbsolutePath()).apply();
             final boolean auto = oneClickPending;
+            final boolean removed = removePending;
             oneClickPending = false;
+            removePending = false;
             ui.post(() -> {
                 getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 progress.setVisibility(View.GONE);
                 setBusy(false);
                 btnInstall.setEnabled(true);
-                append("补丁包已就绪：" + apk.getName());
+                append(removed ? ("去插件包已就绪：" + apk.getName()) : ("补丁包已就绪：" + apk.getName()));
+                if (removed) {
+                    status.setText("插件已移除，正在打开系统安装确认（保留 NGA 和登录）…");
+                    installPatched();
+                    return;
+                }
                 if (!auto) {
                     status.setText("补丁包已生成，可点「安装补丁包」");
                     return;
@@ -73,11 +81,13 @@ public class MainActivity extends Activity {
         }
         @Override public void onError(String message) {
             oneClickPending = false;
+            final boolean removed = removePending;
+            removePending = false;
             ui.post(() -> {
                 getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 progress.setVisibility(View.GONE);
                 setBusy(false);
-                status.setText("生成失败：" + message);
+                status.setText((removed ? "卸载插件失败：" : "生成失败：") + message);
                 append("错误：" + message);
             });
         }
@@ -162,6 +172,14 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
         pickLp.setMargins(0, 0, 0, dp(6));
 
+        btnRemovePlugin = new Button(this);
+        btnRemovePlugin.setText("一键卸载插件（保留 NGA 和登录）");
+        styleDangerButton(btnRemovePlugin);
+        btnRemovePlugin.setOnClickListener(v -> startRemovePlugin());
+        LinearLayout.LayoutParams removeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        removeLp.setMargins(0, 0, 0, dp(6));
+
         btnOpenNga = new Button(this);
         btnOpenNga.setText("打开 NGA");
         styleSecondaryButton(btnOpenNga);
@@ -217,6 +235,7 @@ public class MainActivity extends Activity {
         root.addView(btnBuild, buildLp);
         root.addView(btnHotUpdate, hotLp);
         root.addView(btnPickApk, pickLp);
+        root.addView(btnRemovePlugin, removeLp);
         root.addView(btnOpenNga, openLp);
         root.addView(fallbackRow, fallbackLp);
         root.addView(progress);
@@ -300,17 +319,25 @@ public class MainActivity extends Activity {
             }
             btnOpenNga.setVisibility(View.GONE);
             btnUninstall.setEnabled(false);
+            btnRemovePlugin.setEnabled(false);
+            btnRemovePlugin.setAlpha(0.5f);
         } else {
             sb.append("本机 NGA：v").append(currentEnv.versionName)
                     .append("（").append(currentEnv.versionCode).append("）\n");
             btnOpenNga.setVisibility(View.VISIBLE);
             btnUninstall.setEnabled(true);
+            boolean canRemovePlugin = currentEnv.hasModuleEntry && currentEnv.signatureMatchesDefault;
+            btnRemovePlugin.setEnabled(canRemovePlugin);
+            btnRemovePlugin.setAlpha(canRemovePlugin ? 1f : 0.5f);
             if (currentEnv.isSplitApk) {
                 sb.append("状态：多包 Split APK（不支持直接读取，请选用「选择本地官方 APK 打补丁」）");
                 btnBuild.setText("一键安装 NGA 插件");
             } else if (currentEnv.canHotUpdate()) {
                 sb.append("状态：已安装同密钥改版（支持 3 秒原地热更新，不掉登录）");
                 btnBuild.setText("一键热更新插件（3 秒 · 保留登录）");
+            } else if (currentEnv.hasLspatch && !currentEnv.hasModuleEntry && currentEnv.signatureMatchesDefault) {
+                sb.append("状态：已安装去插件版 NGA（保留登录）；可点「一键安装」重新注入插件");
+                btnBuild.setText("一键安装 NGA 插件");
             } else if (currentEnv.hasLspatch) {
                 sb.append("状态：已安装改版但签名不同（需先卸载再安装）");
                 btnBuild.setText("一键重新安装 NGA 插件");
@@ -351,6 +378,33 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_PICK_APK && resultCode == RESULT_OK && data != null && data.getData() != null) {
             startPatch(true, null, data.getData());
         }
+    }
+
+    private void startRemovePlugin() {
+        refreshEnv();
+        if (currentEnv == null || !currentEnv.installed) {
+            status.setText("设备上未安装 NGA");
+            return;
+        }
+        if (!currentEnv.hasLspatch || !currentEnv.hasModuleEntry) {
+            status.setText("当前 NGA 没有检测到插件，无需卸载");
+            return;
+        }
+        if (!currentEnv.signatureMatchesDefault) {
+            status.setText("当前 NGA 不是本安装器的补丁签名，无法保留登录直接移除插件");
+            return;
+        }
+        ensureInstallPermission(() -> {
+            removePending = true;
+            oneClickPending = false;
+            setBusy(true);
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            progress.setVisibility(View.VISIBLE);
+            status.setText("正在移除插件（保留 NGA 本体和登录）…");
+            append("--- 一键卸载插件 ---");
+            PatchService.setCallback(patchCallback);
+            PatchService.startRemovePlugin(this);
+        });
     }
 
     private void checkRemoteUpdate() {
@@ -456,7 +510,8 @@ public class MainActivity extends Activity {
                 + "① 点下方大按钮，先允许“安装未知应用”权限\n"
                 + "② 系统卸载确认中卸载官方 NGA（会清一次登录）\n"
                 + "③ 安装器自动打开安装确认，完成后打开 NGA 即可\n"
-                + "以后已装同密钥改版可直接热更新，不用再卸载。");
+                + "以后已装同密钥改版可直接热更新，不用再卸载。\n"
+                + "想恢复原版可点「一键卸载插件」，同样保留 NGA 和登录。");
         body.setTextSize(13);
         body.setTextColor(0xFF5C4B33);
         body.setLineSpacing(dp(3), 1.10f);
@@ -486,6 +541,16 @@ public class MainActivity extends Activity {
         b.setPadding(dp(8), dp(8), dp(8), dp(8));
         b.setMinHeight(dp(46));
         b.setBackground(rounded(0xFFFFFDF8, 0xFFD8BE84, dp(10)));
+    }
+
+    private void styleDangerButton(Button b) {
+        b.setTextSize(14);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setAllCaps(false);
+        b.setTextColor(0xFF9A3B2E);
+        b.setPadding(dp(8), dp(8), dp(8), dp(8));
+        b.setMinHeight(dp(46));
+        b.setBackground(rounded(0xFFFFF8F4, 0xFFE0B5AA, dp(10)));
     }
 
     private void styleSubButton(Button b) {
@@ -542,6 +607,9 @@ public class MainActivity extends Activity {
         btnBuild.setAlpha(busy ? 0.55f : 1f);
         btnHotUpdate.setEnabled(!busy);
         btnPickApk.setEnabled(!busy);
+        btnRemovePlugin.setEnabled(!busy && currentEnv != null
+                && currentEnv.installed && currentEnv.hasModuleEntry && currentEnv.signatureMatchesDefault);
+        btnRemovePlugin.setAlpha(btnRemovePlugin.isEnabled() ? 1f : 0.5f);
     }
 
     private void uninstallThenInstall(File apk) {
