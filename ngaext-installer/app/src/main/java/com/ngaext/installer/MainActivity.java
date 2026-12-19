@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private PatchManager.EnvInfo currentEnv;
     private boolean waitingForInstallPermission;
     private Runnable pendingPermission;
+    private boolean activityResumed;
 
     private final PatchManager.Callback patchCallback = new PatchManager.Callback() {
         @Override public void onLog(String line) { append(line); }
@@ -240,6 +241,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         refreshEnv();
         if (waitingForInstallPermission) {
             if (canInstallPackages()) {
@@ -251,6 +253,15 @@ public class MainActivity extends Activity {
                 status.setText("请允许安装未知应用后返回，安装流程会自动继续");
             }
         }
+        if (pendingInstall != null && !isTargetInstalled()) {
+            ui.postDelayed(this::continueInstallAfterUninstall, 300);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        activityResumed = false;
+        super.onPause();
     }
 
     @Override
@@ -277,8 +288,16 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append("内置模块版本：v").append(currentEnv.bundledModuleVersion.isEmpty() ? "?" : currentEnv.bundledModuleVersion).append("\n");
         if (!currentEnv.installed) {
-            sb.append("本机 NGA：未安装（请先安装官方 NGA，或直接选择本地官方 APK）");
-            btnBuild.setText("一键安装 NGA 插件");
+            if (hasUsableCachedPatch()) {
+                sb.append("本机 NGA：未安装（补丁包已保留，可直接安装）");
+                btnBuild.setText("安装已生成的补丁版 NGA");
+                if (!PatchService.isRunning()) {
+                    status.setText("检测到已生成的补丁包：点大按钮直接打开系统安装确认");
+                }
+            } else {
+                sb.append("本机 NGA：未安装（请先安装官方 NGA，或直接选择本地官方 APK）");
+                btnBuild.setText("一键安装 NGA 插件");
+            }
             btnOpenNga.setVisibility(View.GONE);
             btnUninstall.setEnabled(false);
         } else {
@@ -365,7 +384,24 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean hasUsableCachedPatch() {
+        if (patched == null || !patched.isFile() || patched.length() < 1024 * 1024) return false;
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager()
+                    .getPackageArchiveInfo(patched.getAbsolutePath(), 0);
+            return pi != null && PatchManager.TARGET.equals(pi.packageName);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private void startPatch(boolean oneClick, File customModule, Uri localApkUri) {
+        if (oneClick && customModule == null && localApkUri == null
+                && !isTargetInstalled() && hasUsableCachedPatch()) {
+            append("本机未安装 NGA，但已有生成的补丁包，直接打开系统安装确认…");
+            ensureInstallPermission(this::installPatched);
+            return;
+        }
         // 点“一键安装”时先申请安装未知应用权限，授权返回后自动继续
         ensureInstallPermission(() -> startPatchInternal(oneClick, customModule, localApkUri));
     }
@@ -514,11 +550,8 @@ public class MainActivity extends Activity {
         PackageInstallerHelper.unregisterQuietly(this, uninstallReceiver);
         uninstallReceiver = PackageInstallerHelper.watchUninstall(this, PatchManager.TARGET, () -> ui.post(() -> {
             if (pendingInstall != null) {
-                File f = pendingInstall;
-                pendingInstall = null;
-                patched = f;
-                status.setText("已卸载，正在打开安装确认…");
-                installPatched();
+                status.setText("官方 NGA 已卸载，正在准备打开安装确认…");
+                ui.postDelayed(this::continueInstallAfterUninstall, 500);
             }
         }));
         try {
@@ -533,23 +566,34 @@ public class MainActivity extends Activity {
     private void pollAfterUninstall() {
         if (pendingInstall == null) return;
         if (!isTargetInstalled()) {
-            File apk = pendingInstall;
-            pendingInstall = null;
-            PackageInstallerHelper.unregisterQuietly(this, uninstallReceiver);
-            uninstallReceiver = null;
-            patched = apk;
-            status.setText("已卸载，正在打开安装确认…");
-            installPatched();
+            if (activityResumed) {
+                ui.postDelayed(this::continueInstallAfterUninstall, 300);
+            }
             return;
         }
         if (++uninstallPolls > 120) {
             pendingInstall = null;
             PackageInstallerHelper.unregisterQuietly(this, uninstallReceiver);
             uninstallReceiver = null;
-            status.setText("未检测到卸载完成，可点「安装已生成补丁」继续");
+            status.setText("未检测到卸载完成，可点「安装补丁」继续");
             return;
         }
         ui.postDelayed(this::pollAfterUninstall, 500);
+    }
+
+    private void continueInstallAfterUninstall() {
+        if (pendingInstall == null || !activityResumed || isTargetInstalled()) return;
+        File apk = pendingInstall;
+        pendingInstall = null;
+        PackageInstallerHelper.unregisterQuietly(this, uninstallReceiver);
+        uninstallReceiver = null;
+        patched = apk;
+        getPreferences(MODE_PRIVATE).edit().putString("patched", apk.getAbsolutePath()).apply();
+        btnInstall.setEnabled(true);
+        refreshEnv();
+        status.setText("已卸载，正在打开系统安装确认…");
+        append("官方 NGA 已卸载，直接打开已生成补丁包的安装确认…");
+        installPatched();
     }
 
     private boolean isTargetInstalled() {
