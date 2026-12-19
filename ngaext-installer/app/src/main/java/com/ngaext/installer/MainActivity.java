@@ -1,11 +1,9 @@
 package com.ngaext.installer;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -16,6 +14,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -26,12 +25,12 @@ import java.io.File;
 public class MainActivity extends Activity {
 
     private static final int REQ_PICK_APK = 101;
-    private static final int REQ_NOTIF_PERM = 102;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView envCard, status, log;
     private Button btnBuild, btnHotUpdate, btnPickApk, btnOpenNga, btnUninstall, btnInstall;
     private ProgressBar progress;
+    private ScrollView pageView;
     private File patched;
     private boolean oneClickPending;
     private File pendingInstall;
@@ -87,16 +86,34 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // 整个页面只有一个外层滚动容器，底部按钮不会再被日志区或导航栏挡住
+        pageView = new ScrollView(this);
+        pageView.setFillViewport(true);
+        pageView.setClipToPadding(false);
+        pageView.setBackgroundColor(0xFFFBF7F0);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(18), dp(18), dp(14));
+        root.setPadding(dp(18), dp(18), dp(18), dp(32) + navBarHeight());
         root.setBackgroundColor(0xFFFBF7F0);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(54), dp(54));
+        iconLp.setMargins(0, 0, dp(12), 0);
+        header.addView(icon, iconLp);
 
         TextView title = new TextView(this);
         title.setText("NGA 转译 · 一键安装器");
-        title.setTextSize(25);
+        title.setTextSize(23);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(0xFF2F271C);
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout notice = buildInstallNotice();
         LinearLayout.LayoutParams noticeLp = new LinearLayout.LayoutParams(
@@ -181,16 +198,18 @@ public class MainActivity extends Activity {
         progress.setIndeterminate(true);
         progress.setVisibility(View.GONE);
 
-        ScrollView scroll = new ScrollView(this);
         log = new TextView(this);
         log.setTextSize(12);
         log.setLineSpacing(dp(2), 1.08f);
         log.setTextColor(0xFF5C4B33);
         log.setBackground(rounded(0xFFF4EFE3, 0xFFE6D8B9, dp(8)));
         log.setPadding(dp(10), dp(8), dp(10), dp(8));
-        scroll.addView(log);
+        log.setMinHeight(dp(84));
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        logLp.setMargins(0, dp(2), 0, 0);
 
-        root.addView(title);
+        root.addView(header);
         root.addView(notice, noticeLp);
         root.addView(envCard, envLp);
         root.addView(status);
@@ -200,9 +219,10 @@ public class MainActivity extends Activity {
         root.addView(btnOpenNga, openLp);
         root.addView(fallbackRow, fallbackLp);
         root.addView(progress);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+        root.addView(log, logLp);
+        pageView.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        setContentView(pageView);
 
         PatchService.setCallback(patchCallback);
         cleanupOldPatchCache();
@@ -283,13 +303,6 @@ public class MainActivity extends Activity {
         envCard.setText(sb.toString());
     }
 
-    private void requestNotifIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF_PERM);
-        }
-    }
-
     private void handleIncomingApkIntent(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
@@ -358,7 +371,6 @@ public class MainActivity extends Activity {
     }
 
     private void startPatchInternal(boolean oneClick, File customModule, Uri localApkUri) {
-        requestNotifIfNeeded();
         oneClickPending = oneClick;
         setBusy(true);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -371,6 +383,11 @@ public class MainActivity extends Activity {
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private int navBarHeight() {
+        int id = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        return id > 0 ? getResources().getDimensionPixelSize(id) : dp(24);
     }
 
     private GradientDrawable rounded(int fill, int stroke, int radius) {

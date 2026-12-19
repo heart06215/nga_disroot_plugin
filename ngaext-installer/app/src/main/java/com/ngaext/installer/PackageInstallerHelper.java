@@ -5,7 +5,12 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 
@@ -77,6 +82,7 @@ final class PackageInstallerHelper {
                         PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(PatchManager.TARGET);
                 params.setSize(apk.length());
+                applyApkIdentity(app, params, apk);
                 int sessionId = pi.createSession(params);
                 session = pi.openSession(sessionId);
 
@@ -102,6 +108,29 @@ final class PackageInstallerHelper {
                 cb.onError(String.valueOf(t.getMessage() == null ? t : t.getMessage()));
             }
         }, "pkg-install-session").start();
+    }
+
+
+    /** 把补丁包自己的图标和名称交给系统安装确认页，避免 MIUI 弹窗显示空白图标 */
+    private static void applyApkIdentity(Context app, PackageInstaller.SessionParams params, File apk) {
+        try {
+            PackageManager pm = app.getPackageManager();
+            PackageInfo pi = pm.getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            if (pi == null || pi.applicationInfo == null) return;
+            pi.applicationInfo.sourceDir = apk.getAbsolutePath();
+            pi.applicationInfo.publicSourceDir = apk.getAbsolutePath();
+            CharSequence label = pi.applicationInfo.loadLabel(pm);
+            if (label != null && label.length() > 0) params.setAppLabel(label);
+            Drawable icon = pi.applicationInfo.loadIcon(pm);
+            if (icon == null) return;
+            int size = Math.max(96, Math.round(72 * app.getResources().getDisplayMetrics().density));
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            icon.setBounds(0, 0, size, size);
+            icon.draw(canvas);
+            params.setAppIcon(bmp);
+        } catch (Throwable ignored) {
+        }
     }
 
     static BroadcastReceiver watchUninstall(Context ctx, String targetPkg, Runnable onRemoved) {
