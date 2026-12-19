@@ -46,6 +46,14 @@ public class PbClientTest {
     }
 
     @Test
+    public void burnAfterReadingFragmentPrefixIsStripped() {
+        String key = "watTcvH6BHy672wQYfkmPMwfeiFVTWfSiR8brXGqE6j";
+        assertEquals(key, PbClient.normalizeFragment("-" + key));
+        assertEquals(key, PbClient.normalizeFragment(key));
+        assertEquals("AbCd+EfG/HiJk=", PbClient.normalizeFragment("AbCd+EfG/HiJk="));
+    }
+
+    @Test
     public void keyLengthDetectionHandles43To46Characters() {
         int[] lens = PbClient.keyLengths("G9HmhBbyLQt4qsvAdKBGAq713nu6vUGxwUh7bmzC12tN2");
         assertTrue(lens.length >= 1);

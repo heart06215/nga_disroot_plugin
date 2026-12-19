@@ -33,7 +33,7 @@ public final class PbClient {
         int hash = urlWithFragment.indexOf('#');
         if (hash < 0) throw new IllegalArgumentException("链接缺少解密密钥片段");
         String base = urlWithFragment.substring(0, hash);
-        String fragment = urlWithFragment.substring(hash + 1).trim();
+        String fragment = normalizeFragment(urlWithFragment.substring(hash + 1));
         if (fragment.isEmpty()) throw new IllegalArgumentException("解密密钥为空");
 
         String json = fetch(base, extraHosts);
@@ -78,6 +78,15 @@ public final class PbClient {
             throw new IllegalArgumentException(msg == null ? "解析失败" : msg);
         }
         throw new IllegalArgumentException("解析失败");
+    }
+
+    /** PrivateBin 阅后即焚链接格式为 #-<Base58Key>；剥离前缀 "-" 后再校验/解密。 */
+    static String normalizeFragment(String fragment) {
+        String f = fragment == null ? "" : fragment.trim();
+        if (f.length() > 1 && f.charAt(0) == '-' && f.substring(1).matches("[1-9A-HJ-NP-Za-km-z]+")) {
+            return f.substring(1);
+        }
+        return f;
     }
 
     static String[] normalize(String[] in) {

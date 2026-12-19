@@ -480,6 +480,11 @@
         return decryptV1(obj, frag, url, pws);
       }
 
+      if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(frag)
+          && frag.charAt(0) === '-' && /^[1-9A-HJ-NP-Za-km-z]+$/.test(frag.slice(1))) {
+        // PrivateBin 阅后即焚链接：#-<Base58 密钥>
+        frag = frag.slice(1);
+      }
       if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(frag)) {
         throw new Error('解密密钥格式无效');
       }

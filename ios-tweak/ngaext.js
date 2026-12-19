@@ -482,6 +482,11 @@
         return decryptV1(obj, frag, url, pws);
       }
 
+      if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(frag)
+          && frag.charAt(0) === '-' && /^[1-9A-HJ-NP-Za-km-z]+$/.test(frag.slice(1))) {
+        // PrivateBin 阅后即焚链接：#-<Base58 密钥>
+        frag = frag.slice(1);
+      }
       if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(frag)) {
         throw new Error('解密密钥格式无效');
       }
@@ -863,14 +868,17 @@
     var byId = {}, hostById = {}, posById = {}, order = [];
 
     // 1) 优先匹配保留 Base64 符号(+/=_- )的规范链接（兼容 PrivateBin v1 和常规链接）
-    var v1Re = /\?([0-9a-fA-F]{16})#([A-Za-z0-9+/=_-]{20,64})/g;
+    // PrivateBin 阅后即焚链接的密钥前缀为 "#-"，必须剥离，否则会被当成非法 Base58 字符
+    var v1Re = /\?([0-9a-fA-F]{16})#(-?)([A-Za-z0-9+/=_-]{20,64})/g;
     var m;
     while ((m = v1Re.exec(norm)) !== null) {
       var id1 = m[1].toLowerCase();
-      var key1 = m[2];
+      var prefix1 = m[2];
+      var key1 = m[3];
       var before1 = norm.slice(Math.max(0, m.index - 80), m.index);
       var host1 = detectHost(before1, hosts);
       if (!host1) continue;
+      if (prefix1 === '-' && !/^[1-9A-HJ-NP-Za-km-z]{20,60}$/.test(key1)) key1 = '-' + key1;
       var isB58Only = /^[1-9A-HJ-NP-Za-km-z]+$/.test(key1);
       if (isB58Only && key1.length > 46) key1 = key1.substring(0, 46);
       if (!byId[id1]) {

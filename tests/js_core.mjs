@@ -124,9 +124,14 @@ function testDetection(plugin, label) {
   links.push('ｈｔｔｐｓ：／／ｂｉｎ．ｄｉｓｒｏｏｔ．ｏｒｇ／？abcdef0123456789#' + '3'.repeat(44));
   // v1 Base64 含 +/=
   links.push('https://bin.disroot.org/?1122334455667788#AbCd+EfG/HiJk=LmNoPqRsTuVwXyZ0123456789+==');
+  // PrivateBin 阅后即焚链接：#- 前缀
+  const burnKey = 'watTcvH6BHy672wQYfkmPMwfeiFVTWfSiR8brXGqE6j';
+  links.push('https://bin.disroot.org/?a1b2c3d4e5f60718#-' + burnKey);
 
   const out = plugin._dbg.links(links.join(' '));
-  assert(out.length === 54, label + ': expected 54 links, got ' + out.length);
+  assert(out.length === 55, label + ': expected 55 links, got ' + out.length);
+  assert(out.some((u) => u.includes('?a1b2c3d4e5f60718#' + burnKey)),
+    label + ': burn-after-reading #- prefix was not stripped');
   const hosts = new Set(out.map((u) => new URL(u).host));
   assert(hosts.has('bin.disroot.org'), label + ': disroot host missing');
   assert(hosts.has('paste.to'), label + ': paste.to host missing');
@@ -215,6 +220,9 @@ async function main() {
   assert(out2.format === 'markdown', 'v2 format missing');
   assert(out2.attachmentName === 'pic.png', 'v2 attachmentName missing');
   assert(out2.matchedPassword === 'pw-99', 'v2 matchedPassword missing');
+  const outBurn = await ios._privatebin.decrypt(v2.json, v2.url.replace('#', '#-'), ['pw-99']);
+  assert(outBurn && outBurn.ok && outBurn.text === '# Hello\nPrivateBin v2',
+    'v2 burn-after-reading #- URL decrypt failed');
 
   const v1 = makeV1Paste('v1secret');
   const out1 = await ios._privatebin.decrypt(v1.json, v1.url, ['v1secret']);
