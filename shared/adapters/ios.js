@@ -69,7 +69,9 @@
 
   var Platform = {
     request: function (cbId, url, pws, extraHosts) {
-      pendingMeta[cbId] = { url: url, pws: pws || [] };
+      var isNote = PrivateBin.isNoteUrl(url);
+      var fetchUrl = isNote ? PrivateBin.noteApiUrl(url) : url;
+      pendingMeta[cbId] = { url: url, pws: pws || [], isNote: isNote };
       IOS_DB.get(url).then(function (cached) {
         if (cached && cached.ok) {
           delete pendingMeta[cbId];
@@ -78,12 +80,12 @@
         }
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[HANDLER]) {
           window.webkit.messageHandlers[HANDLER].postMessage({
-            cbId: cbId, url: url, passwords: pws || [], extraHosts: extraHosts || []
+            cbId: cbId, url: fetchUrl, passwords: pws || [], extraHosts: extraHosts || []
           });
           return;
         }
         if (window.NgaExtBridge && window.NgaExtBridge.request) {
-          window.NgaExtBridge.request(cbId, url, JSON.stringify(pws || []), JSON.stringify(extraHosts || []));
+          window.NgaExtBridge.request(cbId, fetchUrl, JSON.stringify(pws || []), JSON.stringify(extraHosts || []));
           return;
         }
         delete pendingMeta[cbId];
@@ -106,7 +108,10 @@
       if (!meta || (msg && typeof msg.text === 'string') || !msg || !msg.ok || !msg.body) {
         return orig(cbId, msg);
       }
-      PrivateBin.decrypt(msg.body, meta.url, meta.pws).then(function (payload) {
+      var work = meta.isNote
+        ? PrivateBin.decryptNote(msg.body, meta.url, meta.pws)
+        : PrivateBin.decrypt(msg.body, meta.url, meta.pws);
+      work.then(function (payload) {
         if (payload && payload.ok) IOS_DB.put(meta.url, payload);
         orig(cbId, payload);
       }, function (e) {

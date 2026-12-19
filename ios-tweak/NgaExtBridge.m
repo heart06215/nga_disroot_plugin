@@ -137,6 +137,7 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response
     if (!host.length) return NO;
     if ([host isEqualToString:@"disroot.org"] || [host hasSuffix:@".disroot.org"]) return YES;
     if ([host isEqualToString:@"paste.to"]) return YES;
+    if ([host isEqualToString:@"notes.henr.ee"]) return YES;
     if ([host isEqualToString:@"privatebin.net"]) return YES;
     if ([host isEqualToString:@"paste.mozilla.org"]) return YES;
     if ([host isEqualToString:@"bin.idrix.fr"]) return YES;

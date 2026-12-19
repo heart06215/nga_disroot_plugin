@@ -239,6 +239,10 @@ public class Bridge {
             o.put("chars", text.length());
             o.put("domain", PbClient.domainOf(url));
             o.put("format", res.format);
+            if (PbClient.isHenrNoteUrl(url)) {
+                o.put("kind", "henr");
+                if (res.matchedPassword.isEmpty()) o.put("plain", true);
+            }
             if (!res.attachment.isEmpty()) {
                 o.put("attachment", res.attachment);
                 o.put("attachmentName", res.attachmentName);

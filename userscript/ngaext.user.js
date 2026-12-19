@@ -495,7 +495,7 @@
       var frag = url.slice(hash + 1).trim();
       var raw = String(jsonText || '').replace(/^\uFEFF/, '');
       var obj = JSON.parse(raw);
-      if (obj && obj.status === 1) throw new Error('密文不存在或已过期');
+      if (obj && obj.status === 1) throw new Error('外链已失效（内容不存在、已过期或服务已停止维护）');
 
       if (!obj.adata && (obj.data || (obj.ct && obj.iv && obj.salt))) {
         return decryptV1(obj, frag, url, pws);
@@ -565,8 +565,75 @@
       throw new Error(msg || '解密失败');
     }
 
+    function noteId(url) {
+      var m = String(url || '').match(/^https:\/\/notes\.henr\.ee\/((?:[A-Za-z0-9_]+-)*[A-Za-z0-9]{6})(?:[?#].*)?$/i);
+      return m ? m[1] : '';
+    }
+
+    function isNoteUrl(url) { return !!noteId(url); }
+
+    function noteApiUrl(url) {
+      var id = noteId(url);
+      return id ? ('https://notes.henr.ee/api/fetch/' + id) : url;
+    }
+
+    async function decryptNote(jsonText, url, pws) {
+      var raw = String(jsonText || '').replace(/^\uFEFF/, '');
+      var obj = JSON.parse(raw);
+      if (obj && obj.error) {
+        var em = String(obj.error);
+        if (/not.*found|deleted|expired/i.test(em)) throw new Error('外链已失效（笔记不存在或已被删除）');
+        throw new Error(em);
+      }
+      var content = typeof obj.content === 'string' ? obj.content : '';
+      var domain = 'notes.henr.ee';
+      if (obj.encryptionMethod === null || obj.encryptionMethod === undefined || obj.encryptionMethod === '') {
+        return {
+          ok: true, text: content, format: 'markdown', attachment: '', attachmentName: '',
+          matchedPassword: '', domain: domain, chars: content.length, kind: 'henr', plain: true
+        };
+      }
+      var blob = b64(content);
+      var list = [];
+      for (var i = 0; i < (pws || []).length; i++) {
+        if (pws[i] && list.indexOf(pws[i]) < 0) list.push(pws[i]);
+      }
+      var last = null;
+      for (var pi = 0; pi < list.length; pi++) {
+        var pwStr = list[pi];
+        try {
+          var iv, ct, key;
+          if (pwStr.length >= 44) {
+            key = await crypto.subtle.importKey('raw', b64(pwStr), 'AES-GCM', false, ['decrypt']);
+            if (blob.length <= 12) throw new Error('密文过短');
+            iv = blob.slice(0, 12);
+            ct = blob.slice(12);
+          } else {
+            if (blob.length <= 44) throw new Error('密文过短');
+            var salt = blob.slice(0, 32);
+            iv = blob.slice(32, 44);
+            ct = blob.slice(44);
+            var base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pwStr), 'PBKDF2', false, ['deriveKey']);
+            key = await crypto.subtle.deriveKey(
+              { name: 'PBKDF2', salt: salt, iterations: 1500000, hash: 'SHA-256' },
+              base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+          }
+          var plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv, tagLength: 128 }, key, ct);
+          var text = new TextDecoder().decode(plain);
+          return {
+            ok: true, text: text, format: 'markdown', attachment: '', attachmentName: '',
+            matchedPassword: pwStr, domain: domain, chars: text.length, kind: 'henr', plain: false
+          };
+        } catch (e) { last = e; }
+      }
+      throw new Error('密码不匹配或密钥不正确');
+    }
+
     return {
       decrypt: decrypt,
+      decryptNote: decryptNote,
+      isNoteUrl: isNoteUrl,
+      noteApiUrl: noteApiUrl,
       keyLengths: keyLengths,
       b58: b58,
       inflateRaw: inflateRaw,
@@ -648,7 +715,7 @@
       var u = new URL(urlStr);
       if (u.protocol !== 'https:') return false;
       var host = u.hostname.toLowerCase();
-      if (host === 'paste.to' || host === 'disroot.org' || host.slice(-12) === '.disroot.org' ||
+      if (host === 'paste.to' || host === 'notes.henr.ee' || host === 'disroot.org' || host.slice(-12) === '.disroot.org' ||
           host === 'privatebin.net' || host === 'paste.mozilla.org' || host === 'bin.idrix.fr') {
         return true;
       }
@@ -680,6 +747,7 @@
             if (res.finalUrl && !isAllowedUrl(res.finalUrl, extraHosts)) {
               return reject(new Error('重定向目标不在信任域名白名单内'));
             }
+            if (res.status === 404 || res.status === 410) return reject(new Error('外链已失效（内容不存在或已被删除）'));
             if (res.status !== 200) return reject(new Error('HTTP ' + res.status));
             var body = String(res.responseText || '');
             if (body.length > MAX_RESPONSE_BYTES) return reject(new Error('响应体超过大小上限'));
@@ -697,6 +765,7 @@
           headers: { 'X-Requested-With': 'JSONHttpRequest', 'Accept': 'application/json' }
         }).then(function (r) {
           if (r.url && !isAllowedUrl(r.url, extraHosts)) throw new Error('重定向目标不在信任域名白名单内');
+          if (r.status === 404 || r.status === 410) throw new Error('外链已失效（内容不存在或已被删除）');
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.text();
         }).then(function (body) {
@@ -719,9 +788,11 @@
           return;
         }
         var key = url + '\n' + JSON.stringify(pws || []);
+        var isNote = PrivateBin.isNoteUrl(url);
+        var fetchUrl = isNote ? PrivateBin.noteApiUrl(url) : url;
         if (!inflightMap[key]) {
-          inflightMap[key] = gmFetchText(url, extraHosts).then(function (jsonText) {
-            return PrivateBin.decrypt(jsonText, url, pws);
+          inflightMap[key] = gmFetchText(fetchUrl, extraHosts).then(function (jsonText) {
+            return isNote ? PrivateBin.decryptNote(jsonText, url, pws) : PrivateBin.decrypt(jsonText, url, pws);
           }).then(function (payload) {
             if (payload && payload.ok) USER_DB.put(url, payload);
             return payload;
@@ -770,7 +841,8 @@
     'paste.to',
     'privatebin.net',
     'paste.mozilla.org',
-    'bin.idrix.fr'
+    'bin.idrix.fr',
+    'notes.henr.ee'
   ];
 
   var callbacks = {};
@@ -917,7 +989,7 @@
   }
 
   function hasAnyHostHint(compact, hosts) {
-    if (/dis|pasteto|privatebin|mozilla|idrix/i.test(compact)) return true;
+    if (/dis|pasteto|privatebin|mozilla|idrix|henr/i.test(compact)) return true;
     var low = compact.toLowerCase();
     for (var i = 0; i < hosts.length; i++) {
       var token = hosts[i].replace(/[^a-z0-9]/g, '');
@@ -972,6 +1044,19 @@
     for (var i = 0; i < order.length && out.length < MAX_LINKS_PER_BLOCK; i++) {
       var id = order[i];
       out.push({ url: 'https://' + hostById[id] + '/?' + id + '#' + byId[id], pos: posById[id] || 0 });
+    }
+
+    // 3) notes.henr.ee 新外链：notes.henr.ee/<6位ID>，允许 untitled- 等前缀
+    // 6 位 ID 后可能紧邻楼层日期（如 ...4qcbwd11-20），固定取 6 位避免把日期吃进 ID
+    var noteRe = /notes\.henr\.ee\/((?:[A-Za-z0-9_]+-)*[A-Za-z0-9]{6})/gi;
+    var seenNotes = {};
+    var nm;
+    while ((nm = noteRe.exec(norm)) !== null) {
+      if (out.length >= MAX_LINKS_PER_BLOCK) break;
+      var noteId = nm[1];
+      if (seenNotes[noteId]) continue;
+      seenNotes[noteId] = true;
+      out.push({ url: 'https://notes.henr.ee/' + noteId, pos: nm.index });
     }
     return out;
   }
@@ -1220,6 +1305,8 @@
       '.ngaext-foot{margin-top:10px;padding-top:6px;border-top:1px dashed rgba(200,164,77,.40);',
       'font-size:12px !important;color:#8B7857 !important;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
       '.ngaext-tag{color:#A98530 !important;font-weight:600;}',
+      '.ngaext-tag.ngaext-dead{color:#9A3B2E !important;}',
+      '.ngaext-card.ngaext-expired{border-color:#D9A79B !important;}',
       '.ngaext-src{margin-right:auto;}',
       '.ngaext-act{background:transparent !important;border:0 !important;color:#8A6A22 !important;',
       'font-size:12px !important;padding:2px 4px !important;cursor:pointer;font-family:inherit !important;}',
@@ -1270,6 +1357,8 @@
       'html.ngaext-night .ngaext-head{border-bottom-color:rgba(216,180,95,.22);}',
       'html.ngaext-night .ngaext-foot{border-top-color:rgba(216,180,95,.26);color:#A8987A !important;}',
       'html.ngaext-night .ngaext-tag{color:#D8B45F !important;}',
+      'html.ngaext-night .ngaext-tag.ngaext-dead{color:#E08A7A !important;}',
+      'html.ngaext-night .ngaext-card.ngaext-expired{border-color:#6D443C !important;}',
       'html.ngaext-night .ngaext-mode,html.ngaext-night .ngaext-more{background:#2A241C !important;',
       'border-color:#6B5730 !important;color:#D8B45F !important;}',
       'html.ngaext-night .ngaext-act{color:#C9A85F !important;}',
@@ -1489,7 +1578,7 @@
       if (!host) return;
       var box = document.createElement('div');
       box.className = 'ngaext-notice';
-      box.innerHTML = '<div><b>无法检测到 PrivateBin 内容。</b></div>' +
+      box.innerHTML = '<div><b>无法读取外链内容。</b></div>' +
         '<div>请确认目标站点是否可访问，或稍后重试。</div>' +
         '<div class="ngaext-notice-detail" style="font-size:12px;opacity:.75;margin-top:4px;"></div>' +
         '<button type="button" data-ok>知道了</button>' +
@@ -1585,7 +1674,7 @@
         '<button class="ngaext-set-btn ngaext-full-toggle" data-full type="button"></button></div>' +
         '<div style="font-size:12px;color:#8B7857;">GitHub 仓库</div>' +
         '<a class="ngaext-set-link" href="' + REPO_URL + '" target="_blank" rel="noopener">' + REPO_URL + '</a>' +
-        '<div style="font-size:12px;color:#8B7857;">内置站点：disroot.org / paste.to / privatebin.net / paste.mozilla.org / bin.idrix.fr</div>' +
+        '<div style="font-size:12px;color:#8B7857;">内置站点：disroot.org / paste.to / notes.henr.ee / privatebin.net / paste.mozilla.org / bin.idrix.fr</div>' +
         '<div class="ngaext-settings-row"><span>解密缓存</span><span class="ngaext-cache-stat" style="font-size:12px;color:#8B7857;">读取中…</span></div>' +
         '<div class="ngaext-settings-row"><span>夜色模式</span>' +
         '<button class="ngaext-set-btn" data-theme="light" type="button">浅色</button>' +
@@ -1785,14 +1874,21 @@
     }
   }
 
+  function isExpiredError(err) {
+    if (!err) return false;
+    return /已失效|不存在或已过期|expired|not found|deleted|HTTP 404|HTTP 410/i.test(String(err));
+  }
+
   function isTransientError(err) {
     if (!err) return false;
+    if (isExpiredError(err)) return false;
     if (/密码|密钥|不支持|格式|不存在|已过期|expired|not found|deleted/i.test(err)) return false;
     return /维护|PrivateBin|HTTP|Failed to connect|UnknownHost|连接|超时|timed out|Socket|timeout|network|502|503|504/i.test(err);
   }
 
   function scheduleAutoRetry(card, ctx, err) {
     if (!ctx || !ctx.url) return false;
+    if (isExpiredError(err)) return false;
     var transient = isTransientError(err);
     var max = transient ? AUTO_RETRY_TRANSIENT_MAX : AUTO_RETRY_OTHER_MAX;
     var delays = transient ? AUTO_RETRY_TRANSIENT_DELAYS : AUTO_RETRY_OTHER_DELAYS;
@@ -1820,14 +1916,31 @@
 
       var old = foot.querySelectorAll('.ngaext-act');
       for (var i = 0; i < old.length; i++) old[i].parentNode.removeChild(old[i]);
+      tag.classList.remove('ngaext-dead');
+      card.classList.remove('ngaext-expired');
 
       if (!payload || !payload.ok) {
-        tag.textContent = '解析失败';
-        main.innerHTML = '<div class="ngaext-err"></div>';
         var errText = (payload && payload.error) || '未知错误';
+        var expired = isExpiredError(errText);
+        main.innerHTML = '<div class="ngaext-err"></div>';
         var e = main.querySelector('.ngaext-err');
         var autoRetry = false;
         src.textContent = '';
+        if (expired) {
+          tag.textContent = '已失效';
+          tag.classList.add('ngaext-dead');
+          card.classList.add('ngaext-expired');
+          if (e) {
+            e.textContent = /已失效/.test(errText)
+              ? errText
+              : '外链已失效（内容不存在、已过期或服务已停止维护）';
+          }
+          if (ctx && ctx.url) {
+            addAction(foot, '打开原链', function () { openUrl(ctx.url); });
+          }
+          return;
+        }
+        tag.textContent = '解析失败';
         if (isTransientError(errText)) showServiceNotice(errText);
         if (ctx && ctx.url) {
           card.__ngaextCtx = { url: ctx.url, pws: ctx.pws || [] };
@@ -1858,7 +1971,11 @@
       var full = String(payload.text || '');
       if (full.length > TEXT_CAP) full = full.substring(0, TEXT_CAP) + '\n\n…（内容过长，已截断）';
       var fmt = payload.format || 'plaintext';
-      tag.textContent = '已本地解密';
+      if (payload.kind === 'henr') {
+        tag.textContent = payload.plain ? '已读取正文' : '已本地解密';
+      } else {
+        tag.textContent = '已本地解密';
+      }
       src.textContent = (payload.domain || '') + ' · ' + full.length + ' 字';
 
       addAction(foot, '复制', function () { copyText(full, tag); });
@@ -1949,6 +2066,8 @@
     var acts = foot.querySelectorAll('.ngaext-act');
     for (var i = 0; i < acts.length; i++) acts[i].parentNode.removeChild(acts[i]);
     main.innerHTML = '<div class="ngaext-load">正在重试…</div>';
+    tag.classList.remove('ngaext-dead');
+    card.classList.remove('ngaext-expired');
     tag.textContent = '解析中';
     delete cache[ctx.url];
     var cbId = 'cb' + (++seq);
@@ -2125,7 +2244,8 @@
     _dbg: {
       threadKey: threadKey, entry: threadEntry, cands: candidatesFor,
       pw: findPassword, pws: findPasswordsWithPos, nearPws: floorPasswordsNear,
-      links: findLinks, cardCount: cardCount, hosts: allHosts
+      links: findLinks, cardCount: cardCount, hosts: allHosts,
+      expired: isExpiredError
     }
   };
   if (typeof PrivateBin !== 'undefined') window.__ngaext._privatebin = PrivateBin;

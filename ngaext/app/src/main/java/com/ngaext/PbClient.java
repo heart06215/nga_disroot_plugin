@@ -8,7 +8,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
-/** 取密文 + 解密（支持 PrivateBin v2 / v1、重定向域名校验、响应体上限与自定义信任站点）。 */
+/** 取密文 + 解密（支持 PrivateBin v2 / v1 与 notes.henr.ee，重定向域名校验、响应体上限与自定义信任站点）。 */
 public final class PbClient {
 
     private static final int MAX_PASSWORDS = 8;
@@ -30,6 +30,9 @@ public final class PbClient {
         if (!isAllowedUrl(urlWithFragment, extraHosts)) {
             throw new IllegalArgumentException("不支持的链接域名");
         }
+        if (isHenrNoteUrl(urlWithFragment)) {
+            return resolveHenrNote(urlWithFragment, passwords);
+        }
         int hash = urlWithFragment.indexOf('#');
         if (hash < 0) throw new IllegalArgumentException("链接缺少解密密钥片段");
         String base = urlWithFragment.substring(0, hash);
@@ -37,7 +40,9 @@ public final class PbClient {
         if (fragment.isEmpty()) throw new IllegalArgumentException("解密密钥为空");
 
         String json = fetch(base, extraHosts);
-        if (json.contains("\"status\":1")) throw new IllegalStateException("密文不存在或已过期");
+        if (json.contains("\"status\":1")) {
+            throw new IllegalStateException("外链已失效（内容不存在、已过期或服务已停止维护）");
+        }
 
         PbCrypto.ParsedPaste parsed = PbCrypto.parse(json);
         String[] pws = normalize(passwords);
@@ -78,6 +83,96 @@ public final class PbClient {
             throw new IllegalArgumentException(msg == null ? "解析失败" : msg);
         }
         throw new IllegalArgumentException("解析失败");
+    }
+
+    static boolean isHenrNoteUrl(String url) {
+        return henrNoteId(url) != null;
+    }
+
+    static String henrNoteId(String url) {
+        try {
+            URL u = new URL(url);
+            if (!"https".equalsIgnoreCase(u.getProtocol())) return null;
+            if (!"notes.henr.ee".equalsIgnoreCase(u.getHost())) return null;
+            String path = u.getPath();
+            if (path == null) return null;
+            while (path.startsWith("/")) path = path.substring(1);
+            while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            if (!path.matches("(?:[A-Za-z0-9_]+-)*[A-Za-z0-9]{6}")) return null;
+            return path;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** notes.henr.ee：GET /api/fetch/<id> 返回 JSON；未加密笔记直接取 markdown 正文。 */
+    static PbCrypto.DecryptResult resolveHenrNote(String url, String[] passwords) throws Exception {
+        String id = henrNoteId(url);
+        if (id == null) throw new IllegalArgumentException("不支持的笔记链接格式");
+        String json;
+        try {
+            json = fetch("https://notes.henr.ee/api/fetch/" + id, null);
+        } catch (IOException e) {
+            String msg = String.valueOf(e.getMessage());
+            if (msg.contains("HTTP 404") || msg.contains("HTTP 410")) {
+                throw new IllegalArgumentException("外链已失效（笔记不存在或已被删除）");
+            }
+            throw e;
+        }
+        return parseHenrNoteJson(json, passwords);
+    }
+
+    static PbCrypto.DecryptResult parseHenrNoteJson(String json, String[] passwords) throws Exception {
+        if (json == null || json.trim().isEmpty()) throw new IllegalArgumentException("笔记响应为空");
+        String metaError = PbCrypto.jsonField(json, "error");
+        if (metaError != null && !metaError.isEmpty()) {
+            if (metaError.toLowerCase(Locale.ROOT).contains("found")
+                    || metaError.toLowerCase(Locale.ROOT).contains("deleted")
+                    || metaError.toLowerCase(Locale.ROOT).contains("expired")) {
+                throw new IllegalArgumentException("外链已失效（笔记不存在或已被删除）");
+            }
+            throw new IllegalArgumentException(metaError);
+        }
+        String content = PbCrypto.jsonField(json, "content");
+        if (content == null) throw new IllegalArgumentException("笔记内容解析失败");
+        String enc = PbCrypto.jsonField(json, "encryptionMethod");
+        if (enc == null || enc.isEmpty() || "null".equalsIgnoreCase(enc)) {
+            return new PbCrypto.DecryptResult(content, "markdown", "", "", "");
+        }
+        String[] pws = normalize(passwords);
+        Exception last = null;
+        for (String pw : pws) {
+            if (pw == null || pw.isEmpty()) continue;
+            try {
+                String text = decryptHenrEncrypted(content, pw);
+                return new PbCrypto.DecryptResult(text, "markdown", "", "", pw);
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        if (last != null) throw new IllegalArgumentException("密码不匹配或密钥不正确");
+        throw new IllegalArgumentException("该外链需要密码或密钥");
+    }
+
+    static String decryptHenrEncrypted(String contentB64, String keyOrPassword) throws Exception {
+        byte[] blob = PbCrypto.decodeB64(contentB64);
+        byte[] key;
+        byte[] iv;
+        byte[] ct;
+        if (keyOrPassword.length() >= 44) {
+            key = PbCrypto.decodeB64(keyOrPassword);
+            if (blob.length <= 12) throw new IllegalArgumentException("密文过短");
+            iv = java.util.Arrays.copyOfRange(blob, 0, 12);
+            ct = java.util.Arrays.copyOfRange(blob, 12, blob.length);
+        } else {
+            if (blob.length <= 44) throw new IllegalArgumentException("密文过短");
+            byte[] salt = java.util.Arrays.copyOfRange(blob, 0, 32);
+            iv = java.util.Arrays.copyOfRange(blob, 32, 44);
+            ct = java.util.Arrays.copyOfRange(blob, 44, blob.length);
+            key = PbCrypto.pbkdf2(keyOrPassword.getBytes(StandardCharsets.UTF_8), salt, 1500000, 32);
+        }
+        byte[] plain = PbCrypto.gcm(key, iv, null, ct, 128);
+        return new String(plain, StandardCharsets.UTF_8);
     }
 
     /** PrivateBin 阅后即焚链接格式为 #-<Base58Key>；剥离前缀 "-" 后再校验/解密。 */
@@ -141,6 +236,7 @@ public final class PbClient {
             if (host == null || host.isEmpty()) return false;
             host = host.toLowerCase(Locale.ROOT);
             if (host.equals("paste.to")
+                    || host.equals("notes.henr.ee")
                     || host.equals("disroot.org")
                     || host.endsWith(".disroot.org")
                     || host.equals("privatebin.net")

@@ -127,11 +127,21 @@ function testDetection(plugin, label) {
   // PrivateBin 阅后即焚链接：#- 前缀
   const burnKey = 'watTcvH6BHy672wQYfkmPMwfeiFVTWfSiR8brXGqE6j';
   links.push('https://bin.disroot.org/?a1b2c3d4e5f60718#-' + burnKey);
+  // notes.henr.ee 新外链（无协议、带协议、紧邻日期边界）
+  links.push('notes.henr.ee/untitled-t3j9wn');
+  links.push('https://notes.henr.ee/8rjort');
+  links.push('notes.henr.ee/untitled-4qcbwd11-20');
 
   const out = plugin._dbg.links(links.join(' '));
-  assert(out.length === 55, label + ': expected 55 links, got ' + out.length);
+  assert(out.length === 58, label + ': expected 58 links, got ' + out.length);
   assert(out.some((u) => u.includes('?a1b2c3d4e5f60718#' + burnKey)),
     label + ': burn-after-reading #- prefix was not stripped');
+  assert(out.includes('https://notes.henr.ee/untitled-t3j9wn'), label + ': henr note without scheme missing');
+  assert(out.includes('https://notes.henr.ee/8rjort'), label + ': henr note with scheme missing');
+  assert(out.includes('https://notes.henr.ee/untitled-4qcbwd'), label + ': henr note trailing date not trimmed');
+  assert(!out.some((u) => u.includes('4qcbwd11-20')), label + ': henr note id swallowed trailing date');
+  assert(plugin._dbg.expired('外链已失效（笔记不存在或已被删除）'), label + ': expired detection failed');
+  assert(!plugin._dbg.expired('HTTP 502'), label + ': transient 502 marked expired');
   const hosts = new Set(out.map((u) => new URL(u).host));
   assert(hosts.has('bin.disroot.org'), label + ': disroot host missing');
   assert(hosts.has('paste.to'), label + ': paste.to host missing');
@@ -223,6 +233,25 @@ async function main() {
   const outBurn = await ios._privatebin.decrypt(v2.json, v2.url.replace('#', '#-'), ['pw-99']);
   assert(outBurn && outBurn.ok && outBurn.text === '# Hello\nPrivateBin v2',
     'v2 burn-after-reading #- URL decrypt failed');
+
+  const noteJson = JSON.stringify({title: 'Untitled', content: '# 标题\n正文', encryptionMethod: null});
+  const outNote = await ios._privatebin.decryptNote(noteJson, 'https://notes.henr.ee/untitled-t3j9wn', []);
+  assert(outNote && outNote.ok && outNote.text === '# 标题\n正文' && outNote.kind === 'henr',
+    'henr unencrypted note failed');
+  const noteKey = webcrypto.getRandomValues(new Uint8Array(32));
+  const noteKeyB64 = Buffer.from(noteKey).toString('base64');
+  const noteIv = webcrypto.getRandomValues(new Uint8Array(12));
+  const noteCipher = createCipheriv('aes-256-gcm', noteKey, noteIv);
+  const noteCt = Buffer.concat([noteCipher.update('# 加密笔记', 'utf8'), noteCipher.final(), noteCipher.getAuthTag()]);
+  const noteBlob = Buffer.concat([noteIv, noteCt]).toString('base64');
+  const outEncNote = await ios._privatebin.decryptNote(
+    JSON.stringify({title: 'x', content: noteBlob, encryptionMethod: 'key'}),
+    'https://notes.henr.ee/abcdef', [noteKeyB64]);
+  assert(outEncNote && outEncNote.ok && outEncNote.text === '# 加密笔记'
+      && outEncNote.matchedPassword === noteKeyB64, 'henr key-encrypted note failed');
+  assert(ios._privatebin.isNoteUrl('https://notes.henr.ee/8rjort'), 'henr isNoteUrl failed');
+  assert(ios._privatebin.noteApiUrl('https://notes.henr.ee/8rjort') === 'https://notes.henr.ee/api/fetch/8rjort',
+    'henr noteApiUrl failed');
 
   const v1 = makeV1Paste('v1secret');
   const out1 = await ios._privatebin.decrypt(v1.json, v1.url, ['v1secret']);

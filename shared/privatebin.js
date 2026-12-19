@@ -474,7 +474,7 @@
       var frag = url.slice(hash + 1).trim();
       var raw = String(jsonText || '').replace(/^\uFEFF/, '');
       var obj = JSON.parse(raw);
-      if (obj && obj.status === 1) throw new Error('密文不存在或已过期');
+      if (obj && obj.status === 1) throw new Error('外链已失效（内容不存在、已过期或服务已停止维护）');
 
       if (!obj.adata && (obj.data || (obj.ct && obj.iv && obj.salt))) {
         return decryptV1(obj, frag, url, pws);
@@ -544,8 +544,75 @@
       throw new Error(msg || '解密失败');
     }
 
+    function noteId(url) {
+      var m = String(url || '').match(/^https:\/\/notes\.henr\.ee\/((?:[A-Za-z0-9_]+-)*[A-Za-z0-9]{6})(?:[?#].*)?$/i);
+      return m ? m[1] : '';
+    }
+
+    function isNoteUrl(url) { return !!noteId(url); }
+
+    function noteApiUrl(url) {
+      var id = noteId(url);
+      return id ? ('https://notes.henr.ee/api/fetch/' + id) : url;
+    }
+
+    async function decryptNote(jsonText, url, pws) {
+      var raw = String(jsonText || '').replace(/^\uFEFF/, '');
+      var obj = JSON.parse(raw);
+      if (obj && obj.error) {
+        var em = String(obj.error);
+        if (/not.*found|deleted|expired/i.test(em)) throw new Error('外链已失效（笔记不存在或已被删除）');
+        throw new Error(em);
+      }
+      var content = typeof obj.content === 'string' ? obj.content : '';
+      var domain = 'notes.henr.ee';
+      if (obj.encryptionMethod === null || obj.encryptionMethod === undefined || obj.encryptionMethod === '') {
+        return {
+          ok: true, text: content, format: 'markdown', attachment: '', attachmentName: '',
+          matchedPassword: '', domain: domain, chars: content.length, kind: 'henr', plain: true
+        };
+      }
+      var blob = b64(content);
+      var list = [];
+      for (var i = 0; i < (pws || []).length; i++) {
+        if (pws[i] && list.indexOf(pws[i]) < 0) list.push(pws[i]);
+      }
+      var last = null;
+      for (var pi = 0; pi < list.length; pi++) {
+        var pwStr = list[pi];
+        try {
+          var iv, ct, key;
+          if (pwStr.length >= 44) {
+            key = await crypto.subtle.importKey('raw', b64(pwStr), 'AES-GCM', false, ['decrypt']);
+            if (blob.length <= 12) throw new Error('密文过短');
+            iv = blob.slice(0, 12);
+            ct = blob.slice(12);
+          } else {
+            if (blob.length <= 44) throw new Error('密文过短');
+            var salt = blob.slice(0, 32);
+            iv = blob.slice(32, 44);
+            ct = blob.slice(44);
+            var base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pwStr), 'PBKDF2', false, ['deriveKey']);
+            key = await crypto.subtle.deriveKey(
+              { name: 'PBKDF2', salt: salt, iterations: 1500000, hash: 'SHA-256' },
+              base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+          }
+          var plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv, tagLength: 128 }, key, ct);
+          var text = new TextDecoder().decode(plain);
+          return {
+            ok: true, text: text, format: 'markdown', attachment: '', attachmentName: '',
+            matchedPassword: pwStr, domain: domain, chars: text.length, kind: 'henr', plain: false
+          };
+        } catch (e) { last = e; }
+      }
+      throw new Error('密码不匹配或密钥不正确');
+    }
+
     return {
       decrypt: decrypt,
+      decryptNote: decryptNote,
+      isNoteUrl: isNoteUrl,
+      noteApiUrl: noteApiUrl,
       keyLengths: keyLengths,
       b58: b58,
       inflateRaw: inflateRaw,

@@ -17,6 +17,7 @@ public class PbClientTest {
         assertTrue(PbClient.isAllowedUrl("https://privatebin.net/?0123456789abcdef#key"));
         assertTrue(PbClient.isAllowedUrl("https://paste.mozilla.org/?0123456789abcdef#key"));
         assertTrue(PbClient.isAllowedUrl("https://bin.idrix.fr/?0123456789abcdef#key"));
+        assertTrue(PbClient.isAllowedUrl("https://notes.henr.ee/untitled-t3j9wn"));
 
         assertFalse(PbClient.isAllowedUrl("http://paste.to/?0123456789abcdef#key"));
         assertFalse(PbClient.isAllowedUrl("https://example.com/?0123456789abcdef#key"));
@@ -27,6 +28,28 @@ public class PbClientTest {
         assertTrue(PbClient.isAllowedUrl("https://bin.example.org/?0123456789abcdef#key", extra));
         assertFalse(PbClient.isAllowedUrl("http://bin.example.org/?0123456789abcdef#key", extra));
         assertFalse(PbClient.isAllowedUrl("https://other.example.org/?0123456789abcdef#key", extra));
+    }
+
+    @Test
+    public void henrNoteUrlAndContentParsing() throws Exception {
+        assertEquals("untitled-t3j9wn", PbClient.henrNoteId("https://notes.henr.ee/untitled-t3j9wn"));
+        assertEquals("8rjort", PbClient.henrNoteId("https://notes.henr.ee/8rjort"));
+        assertNull(PbClient.henrNoteId("https://notes.henr.ee/paste"));
+        assertNull(PbClient.henrNoteId("https://evil.example/untitled-t3j9wn"));
+
+        String json = "{\"title\":\"Untitled\",\"content\":\"# 标题\\n正文\",\"encryptionMethod\":null}";
+        PbCrypto.DecryptResult res = PbClient.parseHenrNoteJson(json, new String[]{""});
+        assertEquals("# 标题\n正文", res.text);
+        assertEquals("markdown", res.format);
+        assertTrue(res.matchedPassword.isEmpty());
+
+        boolean expired = false;
+        try {
+            PbClient.parseHenrNoteJson("{\"error\":\"This paste couldn't be found.\"}", new String[]{""});
+        } catch (IllegalArgumentException e) {
+            expired = e.getMessage().contains("已失效");
+        }
+        assertTrue(expired);
     }
 
     @Test

@@ -95,7 +95,7 @@ __SHARED_PRIVATEBIN__
       var u = new URL(urlStr);
       if (u.protocol !== 'https:') return false;
       var host = u.hostname.toLowerCase();
-      if (host === 'paste.to' || host === 'disroot.org' || host.slice(-12) === '.disroot.org' ||
+      if (host === 'paste.to' || host === 'notes.henr.ee' || host === 'disroot.org' || host.slice(-12) === '.disroot.org' ||
           host === 'privatebin.net' || host === 'paste.mozilla.org' || host === 'bin.idrix.fr') {
         return true;
       }
@@ -127,6 +127,7 @@ __SHARED_PRIVATEBIN__
             if (res.finalUrl && !isAllowedUrl(res.finalUrl, extraHosts)) {
               return reject(new Error('重定向目标不在信任域名白名单内'));
             }
+            if (res.status === 404 || res.status === 410) return reject(new Error('外链已失效（内容不存在或已被删除）'));
             if (res.status !== 200) return reject(new Error('HTTP ' + res.status));
             var body = String(res.responseText || '');
             if (body.length > MAX_RESPONSE_BYTES) return reject(new Error('响应体超过大小上限'));
@@ -144,6 +145,7 @@ __SHARED_PRIVATEBIN__
           headers: { 'X-Requested-With': 'JSONHttpRequest', 'Accept': 'application/json' }
         }).then(function (r) {
           if (r.url && !isAllowedUrl(r.url, extraHosts)) throw new Error('重定向目标不在信任域名白名单内');
+          if (r.status === 404 || r.status === 410) throw new Error('外链已失效（内容不存在或已被删除）');
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.text();
         }).then(function (body) {
@@ -166,9 +168,11 @@ __SHARED_PRIVATEBIN__
           return;
         }
         var key = url + '\n' + JSON.stringify(pws || []);
+        var isNote = PrivateBin.isNoteUrl(url);
+        var fetchUrl = isNote ? PrivateBin.noteApiUrl(url) : url;
         if (!inflightMap[key]) {
-          inflightMap[key] = gmFetchText(url, extraHosts).then(function (jsonText) {
-            return PrivateBin.decrypt(jsonText, url, pws);
+          inflightMap[key] = gmFetchText(fetchUrl, extraHosts).then(function (jsonText) {
+            return isNote ? PrivateBin.decryptNote(jsonText, url, pws) : PrivateBin.decrypt(jsonText, url, pws);
           }).then(function (payload) {
             if (payload && payload.ok) USER_DB.put(url, payload);
             return payload;
