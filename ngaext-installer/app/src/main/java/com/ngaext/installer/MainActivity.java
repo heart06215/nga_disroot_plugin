@@ -2,9 +2,12 @@ package com.ngaext.installer;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -35,6 +38,8 @@ public class MainActivity extends Activity {
     private BroadcastReceiver uninstallReceiver;
     private int uninstallPolls;
     private PatchManager.EnvInfo currentEnv;
+    private boolean waitingForInstallPermission;
+    private Runnable pendingPermission;
 
     private final PatchManager.Callback patchCallback = new PatchManager.Callback() {
         @Override public void onLog(String line) { append(line); }
@@ -84,57 +89,74 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(36, 42, 36, 32);
+        root.setPadding(dp(18), dp(18), dp(18), dp(14));
         root.setBackgroundColor(0xFFFBF7F0);
 
         TextView title = new TextView(this);
-        title.setText("NGA 转译一键安装器");
+        title.setText("NGA 转译 · 一键安装器");
         title.setTextSize(25);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(0xFF2F271C);
 
+        LinearLayout notice = buildInstallNotice();
+        LinearLayout.LayoutParams noticeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        noticeLp.setMargins(0, dp(12), 0, dp(12));
+
         envCard = new TextView(this);
-        envCard.setTextSize(15);
-        envCard.setLineSpacing(6f, 1.15f);
+        envCard.setTextSize(14);
+        envCard.setLineSpacing(dp(3), 1.12f);
         envCard.setTextColor(0xFF5C4B33);
-        envCard.setBackgroundColor(0xFFF3E9D2);
-        envCard.setPadding(28, 22, 28, 22);
+        envCard.setBackground(rounded(0xFFF3E9D2, 0xFFE3D0A2, dp(10)));
+        envCard.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams envLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        envLp.setMargins(0, 16, 0, 16);
+        envLp.setMargins(0, 0, 0, dp(10));
 
         status = new TextView(this);
-        status.setText("就绪：点下方按钮即可自动完成");
-        status.setTextSize(16);
-        status.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        status.setText("准备就绪：点击下方大按钮，按提示完成首次卸载和安装");
+        status.setTextSize(15);
+        status.setTypeface(Typeface.DEFAULT_BOLD);
         status.setTextColor(0xFF8A6A22);
-        status.setPadding(0, 4, 0, 16);
+        status.setPadding(0, dp(2), 0, dp(8));
 
         btnBuild = new Button(this);
         btnBuild.setText("一键安装 NGA 插件");
-        styleMainButton(btnBuild);
+        stylePrimaryButton(btnBuild);
         btnBuild.setOnClickListener(v -> startPatch(true, null, null));
+        LinearLayout.LayoutParams buildLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(78));
+        buildLp.setMargins(0, dp(2), 0, dp(10));
 
         btnHotUpdate = new Button(this);
         btnHotUpdate.setText("检查在线更新（60KB 模块热更）");
-        styleMainButton(btnHotUpdate);
+        styleSecondaryButton(btnHotUpdate);
         btnHotUpdate.setOnClickListener(v -> checkRemoteUpdate());
+        LinearLayout.LayoutParams hotLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        hotLp.setMargins(0, 0, 0, dp(6));
 
         btnPickApk = new Button(this);
         btnPickApk.setText("选择本地官方 APK 打补丁");
-        styleMainButton(btnPickApk);
+        styleSecondaryButton(btnPickApk);
         btnPickApk.setOnClickListener(v -> pickLocalApk());
+        LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        pickLp.setMargins(0, 0, 0, dp(6));
 
         btnOpenNga = new Button(this);
         btnOpenNga.setText("打开 NGA");
-        styleMainButton(btnOpenNga);
+        styleSecondaryButton(btnOpenNga);
         btnOpenNga.setVisibility(View.GONE);
         btnOpenNga.setOnClickListener(v -> openNga());
+        LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        openLp.setMargins(0, 0, 0, dp(6));
 
         LinearLayout fallbackRow = new LinearLayout(this);
         fallbackRow.setOrientation(LinearLayout.HORIZONTAL);
         btnInstall = new Button(this);
-        btnInstall.setText("安装已生成补丁");
+        btnInstall.setText("安装补丁");
         styleSubButton(btnInstall);
         btnInstall.setEnabled(false);
         btnInstall.setOnClickListener(v -> installPatched());
@@ -143,13 +165,17 @@ public class MainActivity extends Activity {
         styleSubButton(btnUninstall);
         btnUninstall.setOnClickListener(v -> uninstallTarget());
         Button diag = new Button(this);
-        diag.setText("复制诊断日志");
+        diag.setText("复制日志");
         styleSubButton(diag);
         diag.setOnClickListener(v -> copyDiagnostics());
-        LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(
+                0, dp(42), 1f);
         fallbackRow.addView(btnInstall, third);
         fallbackRow.addView(btnUninstall, third);
         fallbackRow.addView(diag, third);
+        LinearLayout.LayoutParams fallbackLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fallbackLp.setMargins(0, 0, 0, dp(6));
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
@@ -157,19 +183,22 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         log = new TextView(this);
-        log.setTextSize(13);
+        log.setTextSize(12);
+        log.setLineSpacing(dp(2), 1.08f);
         log.setTextColor(0xFF5C4B33);
-        log.setPadding(0, 16, 0, 0);
+        log.setBackground(rounded(0xFFF4EFE3, 0xFFE6D8B9, dp(8)));
+        log.setPadding(dp(10), dp(8), dp(10), dp(8));
         scroll.addView(log);
 
         root.addView(title);
+        root.addView(notice, noticeLp);
         root.addView(envCard, envLp);
         root.addView(status);
-        root.addView(btnBuild);
-        root.addView(btnHotUpdate);
-        root.addView(btnPickApk);
-        root.addView(btnOpenNga);
-        root.addView(fallbackRow);
+        root.addView(btnBuild, buildLp);
+        root.addView(btnHotUpdate, hotLp);
+        root.addView(btnPickApk, pickLp);
+        root.addView(btnOpenNga, openLp);
+        root.addView(fallbackRow, fallbackLp);
         root.addView(progress);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -192,6 +221,16 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshEnv();
+        if (waitingForInstallPermission) {
+            if (canInstallPackages()) {
+                waitingForInstallPermission = false;
+                Runnable next = pendingPermission;
+                pendingPermission = null;
+                if (next != null) next.run();
+            } else {
+                status.setText("请允许安装未知应用后返回，安装流程会自动继续");
+            }
+        }
     }
 
     @Override
@@ -314,6 +353,11 @@ public class MainActivity extends Activity {
     }
 
     private void startPatch(boolean oneClick, File customModule, Uri localApkUri) {
+        // 点“一键安装”时先申请安装未知应用权限，授权返回后自动继续
+        ensureInstallPermission(() -> startPatchInternal(oneClick, customModule, localApkUri));
+    }
+
+    private void startPatchInternal(boolean oneClick, File customModule, Uri localApkUri) {
         requestNotifIfNeeded();
         oneClickPending = oneClick;
         setBusy(true);
@@ -325,20 +369,124 @@ public class MainActivity extends Activity {
         PatchService.start(this, customModule, localApkUri);
     }
 
-    private static void styleMainButton(Button b) {
-        b.setTextSize(17);
-        b.setAllCaps(false);
-        b.setPadding(20, 24, 20, 24);
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private static void styleSubButton(Button b) {
-        b.setTextSize(14);
+    private GradientDrawable rounded(int fill, int stroke, int radius) {
+        return rounded(fill, stroke, radius, 1);
+    }
+
+    private GradientDrawable rounded(int fill, int stroke, int radius, int strokeWidth) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(fill);
+        bg.setCornerRadius(radius);
+        if (stroke != 0) bg.setStroke(dp(strokeWidth), stroke);
+        return bg;
+    }
+
+    private LinearLayout buildInstallNotice() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(0xFFFFF3D6, 0xFFD2A43C, dp(14), 2));
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        TextView head = new TextView(this);
+        head.setText("首次安装：必须先卸载官方 NGA，再重新安装");
+        head.setTextSize(18);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        head.setTextColor(0xFF6B3E16);
+        head.setPadding(0, 0, 0, dp(5));
+
+        TextView body = new TextView(this);
+        body.setText("官方版和补丁版签名不同，不能直接覆盖安装。\n"
+                + "① 点下方大按钮，先允许“安装未知应用”权限\n"
+                + "② 系统卸载确认中卸载官方 NGA（会清一次登录）\n"
+                + "③ 安装器自动打开安装确认，完成后打开 NGA 即可\n"
+                + "以后已装同密钥改版可直接热更新，不用再卸载。");
+        body.setTextSize(13);
+        body.setTextColor(0xFF5C4B33);
+        body.setLineSpacing(dp(3), 1.10f);
+        body.setPadding(0, 0, 0, 0);
+
+        card.addView(head);
+        card.addView(body);
+        return card;
+    }
+
+    private void stylePrimaryButton(Button b) {
+        b.setTextSize(18);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
-        b.setPadding(8, 20, 8, 20);
+        b.setTextColor(0xFFFFFFFF);
+        b.setPadding(dp(12), dp(12), dp(12), dp(12));
+        GradientDrawable bg = rounded(0xFF9A7424, 0xFF7A5A1B, dp(14), 1);
+        b.setBackground(bg);
+        b.setElevation(dp(3));
+    }
+
+    private void styleSecondaryButton(Button b) {
+        b.setTextSize(14);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setAllCaps(false);
+        b.setTextColor(0xFF7A5A1B);
+        b.setPadding(dp(8), dp(8), dp(8), dp(8));
+        b.setMinHeight(dp(46));
+        b.setBackground(rounded(0xFFFFFDF8, 0xFFD8BE84, dp(10)));
+    }
+
+    private void styleSubButton(Button b) {
+        b.setTextSize(12);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setAllCaps(false);
+        b.setTextColor(0xFF7A5A1B);
+        b.setPadding(dp(4), dp(6), dp(4), dp(6));
+        b.setMinHeight(dp(42));
+        b.setBackground(rounded(0xFFFFFDF8, 0xFFD8BE84, dp(8)));
+    }
+
+    private boolean canInstallPackages() {
+        return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+    }
+
+    private void ensureInstallPermission(Runnable next) {
+        if (canInstallPackages()) {
+            next.run();
+            return;
+        }
+        pendingPermission = next;
+        if (waitingForInstallPermission) return;
+        waitingForInstallPermission = true;
+        new AlertDialog.Builder(this)
+                .setTitle("先允许安装应用")
+                .setMessage("安装补丁版 NGA 需要“安装未知应用”权限。\n"
+                        + "点“去开启”后，在系统页面打开“允许来自此来源的应用”，返回后会自动继续。")
+                .setPositiveButton("去开启", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName())));
+                    } catch (Throwable t) {
+                        waitingForInstallPermission = false;
+                        pendingPermission = null;
+                        status.setText("无法打开权限页，请手动到系统设置允许安装未知应用");
+                        append("权限页打开失败：" + t.getMessage());
+                    }
+                })
+                .setNegativeButton("取消", (d, w) -> {
+                    waitingForInstallPermission = false;
+                    pendingPermission = null;
+                    status.setText("已取消；允许安装应用后再点大按钮");
+                })
+                .setOnCancelListener(d -> {
+                    waitingForInstallPermission = false;
+                    pendingPermission = null;
+                })
+                .show();
     }
 
     private void setBusy(boolean busy) {
         btnBuild.setEnabled(!busy);
+        btnBuild.setAlpha(busy ? 0.55f : 1f);
         btnHotUpdate.setEnabled(!busy);
         btnPickApk.setEnabled(!busy);
     }
@@ -410,14 +558,8 @@ public class MainActivity extends Activity {
             append("补丁包不存在，请重新生成");
             return;
         }
-        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            append("请先允许本应用安装未知来源应用");
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + getPackageName())));
-            } catch (Throwable t) {
-                append("请手动到系统设置里允许安装未知应用");
-            }
+        if (!canInstallPackages()) {
+            ensureInstallPermission(this::installPatched);
             return;
         }
         status.setText("正在提交安装请求…");

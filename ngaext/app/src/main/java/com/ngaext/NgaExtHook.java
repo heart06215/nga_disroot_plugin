@@ -35,7 +35,7 @@ public class NgaExtHook implements IXposedHookLoadPackage {
         if (!TARGET.equals(lpparam.packageName)) return;
         XposedBridge.log(TAG + "loaded in " + lpparam.packageName);
         warmup();
-        UpdateGuard.install(lpparam.classLoader);
+        UpdateGuard.install(lpparam.classLoader, lpparam.appInfo);
 
         hookLoad("loadDataWithBaseURL", String.class, String.class, String.class, String.class, String.class);
         hookLoad("loadUrl", String.class);
