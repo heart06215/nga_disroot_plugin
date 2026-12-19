@@ -80,7 +80,6 @@ tasks.register('generateJsSource') {
         }
         if (chunks.isEmpty()) chunks.add("")
         sb.append('package com.ngaext;\n\npublic final class JsSource {\n')
-        sb.append('    public static final String SOURCE = join();\n')
         sb.append('    private static final String[] PARTS = new String[]{\n')
         for (String chunk : chunks) {
             sb.append('        "')
@@ -103,6 +102,7 @@ tasks.register('generateJsSource') {
             sb.append('",\n')
         }
         sb.append('    };\n')
+        sb.append('    public static final String SOURCE = join();\n')
         sb.append('    private static String join() {\n')
         sb.append('        StringBuilder b = new StringBuilder();\n')
         sb.append('        for (String p : PARTS) b.append(p);\n')
