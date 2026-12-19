@@ -196,7 +196,8 @@
 
   function findLinksDetailed(text) {
     var hosts = allHosts();
-    var norm = normalizeWide(text);
+    // 兼容社区防爬/防自动转链接：URL 中间插入“删”字或零宽字符
+    var norm = normalizeWide(text).replace(/[删刪\u200b-\u200d\ufeff]/g, '');
     var compact = norm.replace(/[^A-Za-z0-9?#]/g, '');
     if (!hasAnyHostHint(compact, hosts)) return [];
 
@@ -270,18 +271,23 @@
 
   function findPasswordsWithPos(text) {
     var out = [], seen = {};
-    var re = /(?:密码|口令|提取码|暗号|password|passwd|pwd|pass|pw|key)\s*(?:[:：=是为]|\s)\s*[「『"'【\[]?([^\s，。；！？、,\n\r"'」』】\]]{2,40})[」』"'】\]]?/gi;
-    var m;
-    while ((m = re.exec(text)) !== null) {
-      var v = (m[1] || '').trim();
-      if (!v || v.length < 2) continue;
-      if (PW_SKIP_RE.test(v)) continue;
-      if (/^https?:\/\//i.test(v) || /\.(org|com|net|to|fr)\//i.test(v)) continue;
+    function addPw(v, pos) {
+      v = String(v || '').trim();
+      if (!v || v.length < 2) return;
+      if (PW_SKIP_RE.test(v)) return;
+      if (/^https?:\/\//i.test(v) || /\.(org|com|net|to|fr)\//i.test(v)) return;
       if (!seen[v]) {
         seen[v] = true;
-        out.push({ pw: v, pos: m.index });
+        out.push({ pw: v, pos: pos });
       }
     }
+    var re = /(?:密码|口令|提取码|暗号|password|passwd|pwd|pass|pw|key)\s*(?:[:：=是为]|\s)\s*[「『"'【\[]?([^\s，。；！？、,\n\r"'」』】\]]{2,40})[」』"'】\]]?/gi;
+    var m;
+    while ((m = re.exec(text)) !== null) addPw(m[1], m.index);
+    // 兼容“密码mouko”这种没有冒号/空格的紧贴写法（密码为 ASCII 字符时）
+    var reAscii = /(?:密码|口令|提取码|暗号)([A-Za-z0-9][!-~]{1,39})/g;
+    while ((m = reAscii.exec(text)) !== null) addPw(m[1], m.index);
+    out.sort(function (a, b) { return a.pos - b.pos; });
     return out;
   }
 

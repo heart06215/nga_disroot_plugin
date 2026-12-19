@@ -141,9 +141,16 @@ function testDetection(plugin, label) {
   const dirtyKey2 = 'Dhjs9iugUumM1ZbbGMzcLvp9b8z22WTRXxJR8wiTgiSB';
   links.push('https://bin.disroot.org/?69cb70ebc95f4e44#' + dirtyKey1 + '2025-11-29');
   links.push('https://bin.disroot.org/?f93a891e433b23e1#' + dirtyKey2 + '2025-12-1');
+  // 社区防爬：链接中间插入“删”字
+  links.push('https://bin.disroot.org/删?37a782dcf97e1c47#PBJHv71kCd2KXgx6dGMamigsV9Lx7SEwA9bgEEpDK8M');
+  links.push('https://bin.disroot.org/?4eb29删fea528a1c25#G6PeVMkYRWZHafFjCG3T7HsEcV4f8vvPr2Zy8wkjGvt6密码mouko');
 
   const out = plugin._dbg.links(links.join(' '));
-  assert(out.length === 63, label + ': expected 63 links, got ' + out.length);
+  assert(out.length === 65, label + ': expected 65 links, got ' + out.length);
+  assert(out.includes('https://bin.disroot.org/?37a782dcf97e1c47#PBJHv71kCd2KXgx6dGMamigsV9Lx7SEwA9bgEEpDK8M'),
+    label + ': inserted 删 before ? not handled');
+  assert(out.includes('https://bin.disroot.org/?4eb29fea528a1c25#G6PeVMkYRWZHafFjCG3T7HsEcV4f8vvPr2Zy8wkjGvt6'),
+    label + ': inserted 删 inside id not handled');
   assert(out.includes('https://bin.disroot.org/?69cb70ebc95f4e44#' + dirtyKey1),
     label + ': date suffix not stripped from key1');
   assert(out.includes('https://bin.disroot.org/?f93a891e433b23e1#' + dirtyKey2),
@@ -167,6 +174,7 @@ function testDetection(plugin, label) {
   assert(out.some((u) => u.includes('AbCd+EfG/HiJk=')), label + ': v1 base64 key corrupted');
 
   assert(plugin._dbg.pw('密码: abc12345') === 'abc12345', label + ': basic password detection failed');
+  assert(plugin._dbg.pw('密码mouko先发这么多') === 'mouko', label + ': glued ASCII password failed');
   assert(plugin._dbg.pw('提取码：「龙猫」') === '龙猫', label + ': chinese quoted password failed');
 
   // 单楼多密码就近匹配
