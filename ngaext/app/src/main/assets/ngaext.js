@@ -187,6 +187,13 @@
   }
   function compactOf(text) { return normalizeWide(text).replace(/[^A-Za-z0-9?#]/g, ''); }
 
+  // NGA 楼层 DOM 会把隐藏外链与紧随其后的日期拼在一起（如 #KEY2025-11-29），剥离日期尾巴
+  function stripTrailingDate(key) {
+    var out = String(key || '').replace(/(?:19|20)\d{2}-\d{1,2}-\d{1,2}$/, '');
+    out = out.replace(/\d{1,2}-\d{1,2}$/, '');
+    return out.length >= 20 ? out : key;
+  }
+
   function detectHost(beforeRaw, hosts) {
     var b = beforeRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
     if (b.indexOf('pastedisroot') >= 0) return 'paste.disroot.org';
@@ -229,6 +236,7 @@
       var host1 = detectHost(before1, hosts);
       if (!host1) continue;
       if (prefix1 === '-' && !/^[1-9A-HJ-NP-Za-km-z]{20,60}$/.test(key1)) key1 = '-' + key1;
+      key1 = stripTrailingDate(key1);
       var isB58Only = /^[1-9A-HJ-NP-Za-km-z]+$/.test(key1);
       if (isB58Only && key1.length > 46) key1 = key1.substring(0, 46);
       if (!byId[id1]) {
@@ -246,7 +254,8 @@
       if (!host2) continue;
       if (!byId[id2]) {
         byId[id2] = key2; hostById[id2] = host2; posById[id2] = m.index; order.push(id2);
-      } else if (/^[1-9A-HJ-NP-Za-km-z]+$/.test(byId[id2]) && key2.length > byId[id2].length) {
+      } else if (/^[1-9A-HJ-NP-Za-km-z]+$/.test(byId[id2])
+                 && byId[id2].length < 43 && key2.length > byId[id2].length) {
         byId[id2] = key2; hostById[id2] = host2;
       }
     }

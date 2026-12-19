@@ -74,6 +74,11 @@ public class PbClientTest {
         assertEquals(key, PbClient.normalizeFragment("-" + key));
         assertEquals(key, PbClient.normalizeFragment(key));
         assertEquals("AbCd+EfG/HiJk=", PbClient.normalizeFragment("AbCd+EfG/HiJk="));
+        String k1 = "5Ldu9wEiNxN3XLrRtf3XWxkgAXohozK6LRtV3bofbhiD";
+        String k2 = "Dhjs9iugUumM1ZbbGMzcLvp9b8z22WTRXxJR8wiTgiSB";
+        assertEquals(k1, PbClient.normalizeFragment(k1 + "2025-11-29"));
+        assertEquals(k2, PbClient.normalizeFragment(k2 + "2025-12-1"));
+        assertEquals(k1, PbClient.normalizeFragment("-" + k1 + "2025-11-29"));
     }
 
     @Test

@@ -61,7 +61,16 @@ public final class PbClient {
             }
         } else {
             if (!fragment.matches("[1-9A-HJ-NP-Za-km-z]+")) {
-                throw new IllegalArgumentException("解密密钥包含无效 Base58 字符");
+                int validPrefix = 0;
+                String b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+                while (validPrefix < fragment.length() && b58.indexOf(fragment.charAt(validPrefix)) >= 0) {
+                    validPrefix++;
+                }
+                if (validPrefix >= 40 && validPrefix < fragment.length()) {
+                    fragment = fragment.substring(0, Math.min(validPrefix, 46));
+                } else {
+                    throw new IllegalArgumentException("解密密钥包含无效 Base58 字符");
+                }
             }
             int[] lens = keyLengths(fragment);
             for (String pw : pws) {
@@ -178,6 +187,9 @@ public final class PbClient {
     /** PrivateBin 阅后即焚链接格式为 #-<Base58Key>；剥离前缀 "-" 后再校验/解密。 */
     static String normalizeFragment(String fragment) {
         String f = fragment == null ? "" : fragment.trim();
+        // NGA 楼层 textContent 会把隐藏外链与后面的日期连在一起，如 KEY2025-11-29
+        f = f.replaceFirst("(?:19|20)\\d{2}-\\d{1,2}-\\d{1,2}$", "");
+        f = f.replaceFirst("\\d{1,2}-\\d{1,2}$", "");
         if (f.length() > 1 && f.charAt(0) == '-' && f.substring(1).matches("[1-9A-HJ-NP-Za-km-z]+")) {
             return f.substring(1);
         }

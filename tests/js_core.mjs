@@ -131,9 +131,18 @@ function testDetection(plugin, label) {
   links.push('notes.henr.ee/untitled-t3j9wn');
   links.push('https://notes.henr.ee/8rjort');
   links.push('notes.henr.ee/untitled-4qcbwd11-20');
+  // NGA 楼层里隐藏外链后紧跟日期，不能把日期吃进密钥
+  const dirtyKey1 = '5Ldu9wEiNxN3XLrRtf3XWxkgAXohozK6LRtV3bofbhiD';
+  const dirtyKey2 = 'Dhjs9iugUumM1ZbbGMzcLvp9b8z22WTRXxJR8wiTgiSB';
+  links.push('https://bin.disroot.org/?69cb70ebc95f4e44#' + dirtyKey1 + '2025-11-29');
+  links.push('https://bin.disroot.org/?f93a891e433b23e1#' + dirtyKey2 + '2025-12-1');
 
   const out = plugin._dbg.links(links.join(' '));
-  assert(out.length === 58, label + ': expected 58 links, got ' + out.length);
+  assert(out.length === 60, label + ': expected 60 links, got ' + out.length);
+  assert(out.includes('https://bin.disroot.org/?69cb70ebc95f4e44#' + dirtyKey1),
+    label + ': date suffix not stripped from key1');
+  assert(out.includes('https://bin.disroot.org/?f93a891e433b23e1#' + dirtyKey2),
+    label + ': date suffix not stripped from key2');
   assert(out.some((u) => u.includes('?a1b2c3d4e5f60718#' + burnKey)),
     label + ': burn-after-reading #- prefix was not stripped');
   assert(out.includes('https://notes.henr.ee/untitled-t3j9wn'), label + ': henr note without scheme missing');
