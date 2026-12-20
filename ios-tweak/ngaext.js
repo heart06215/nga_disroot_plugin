@@ -918,6 +918,75 @@
     return out.length >= min ? out : key;
   }
 
+  // 兼容“密码mouko”这种紧贴写法、粘在密码尾部的中文正文/楼层日期（mouko2024-7-1、beifang06-30、glass…我服了）
+  function cleanPassword(raw) {
+    var v = String(raw || '').trim();
+    if (!v) return '';
+    v = v.replace(/^(?:统一为?|全部为?|全为?|均为?|都是|为|是)\s*/, '');
+    if (/^[\x21-\x7e]/.test(v)) {
+      var m = v.match(/^[!-~]+/);
+      if (m) v = m[0];
+    }
+    var byDate = stripTrailingDate(v, 2);
+    if (byDate) v = byDate;
+    return v;
+  }
+
+  var B58_CHARS = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  function isBase58Text(s) { return /^[1-9A-HJ-NP-Za-km-z]+$/.test(s); }
+  function b58Decodes32Bytes(s) {
+    if (!s || s.length < 40 || s.length > 60) return false;
+    try {
+      var n = 0n;
+      for (var i = 0; i < s.length; i++) {
+        var d = B58_CHARS.indexOf(s.charAt(i));
+        if (d < 0) return false;
+        n = n * 58n + BigInt(d);
+      }
+      var hex = n.toString(16);
+      if (hex === '0') hex = '';
+      if (hex.length % 2) hex = '0' + hex;
+      var zeros = 0;
+      while (zeros < s.length && s.charAt(zeros) === '1') zeros++;
+      return zeros + hex.length / 2 === 32;
+    } catch (e) { return false; }
+  }
+
+  // Base58 32 字节密钥通常是 43/44 位；若后面紧贴“pass/密码/114514/楼层日期”，按合法密钥长度切开
+  function splitBase58Key(raw) {
+    var s = String(raw || '');
+    if (!isBase58Text(s)) return { key: s, tail: '', valid32: false };
+    if (s.length > 44) {
+      var lens = [44, 43];
+      for (var i = 0; i < lens.length; i++) {
+        var l = lens[i];
+        if (s.length >= l && b58Decodes32Bytes(s.slice(0, l))) {
+          return { key: s.slice(0, l), tail: s.slice(l), valid32: true };
+        }
+      }
+    }
+    if (s.length <= 44) {
+      return { key: s, tail: '', valid32: (s.length === 43 || s.length === 44) ? b58Decodes32Bytes(s) : false };
+    }
+    if (s.length > 46) return { key: s.slice(0, 46), tail: s.slice(46), valid32: false };
+    return { key: s, tail: '', valid32: false };
+  }
+
+  function cleanGluedPassword(raw) {
+    var t = String(raw || '').trim();
+    if (!t) return '';
+    var m = t.match(/^(?:password|passwd|pass|pwd|pw|key)([!-~]*)$/i);
+    if (m) {
+      t = m[1].replace(/^[:：=是为]+/, '');
+      if (!t) return '';
+    }
+    if (t.length < 2 || t.length > 40) return '';
+    // 紧凑化后的楼层日期（如 2025-11-29 → 20251129）不是密码
+    if (/^(?:(?:19|20)\d{2})\d{2,4}$/.test(t)) return '';
+    if (/^\d{1,2}-\d{1,2}$/.test(t)) return '';
+    return cleanPassword(t);
+  }
+
   function detectHost(beforeRaw, hosts) {
     var b = beforeRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
     if (b.indexOf('pastedisroot') >= 0) return 'paste.disroot.org';
@@ -944,51 +1013,82 @@
     var hosts = allHosts();
     // 兼容社区防爬/防自动转链接：URL 中间插入“删”字或零宽字符
     var norm = normalizeWide(text).replace(/[删刪\u200b-\u200d\ufeff]/g, '');
+    // 去掉中文/非 ASCII 后兜底，兼容 “?密ID#码-KEY” 这类任意插字
+    var loose = norm.replace(/[^\x00-\x7F]/g, '');
     var compact = norm.replace(/[^A-Za-z0-9?#]/g, '');
     if (!hasAnyHostHint(compact, hosts)) return [];
 
-    var byId = {}, hostById = {}, posById = {}, order = [];
+    var byId = {}, hostById = {}, posById = {}, pwById = {}, order = [];
 
-    // 1) 优先匹配保留 Base64 符号(+/=_- )的规范链接（兼容 PrivateBin v1 和常规链接）
-    // PrivateBin 阅后即焚链接的密钥前缀为 "#-"，必须剥离，否则会被当成非法 Base58 字符
-    var v1Re = /\?([0-9a-fA-F]{8,32})#(-?)([A-Za-z0-9+/=_-]{16,96})/g;
-    var m;
-    while ((m = v1Re.exec(norm)) !== null) {
-      var id1 = m[1].toLowerCase();
-      var prefix1 = m[2];
-      var key1 = m[3];
-      var before1 = norm.slice(Math.max(0, m.index - 80), m.index);
-      var host1 = detectHost(before1, hosts);
-      if (!host1) continue;
-      if (prefix1 === '-' && !/^[1-9A-HJ-NP-Za-km-z]{20,60}$/.test(key1)) key1 = '-' + key1;
-      key1 = stripTrailingDate(key1);
-      var isB58Only = /^[1-9A-HJ-NP-Za-km-z]+$/.test(key1);
-      if (isB58Only && key1.length > 46) key1 = key1.substring(0, 46);
-      if (!byId[id1]) {
-        byId[id1] = key1; hostById[id1] = host1; posById[id1] = m.index; order.push(id1);
+    function putLink(id, key, host, pos, tailPw) {
+      if (!id || !key || !host) return;
+      if (!byId[id]) {
+        byId[id] = key; hostById[id] = host; posById[id] = pos || 0; order.push(id);
+        if (tailPw && !pwById[id]) pwById[id] = tailPw;
+        return;
       }
+      var cur = byId[id];
+      if (isBase58Text(cur) && isBase58Text(key)) {
+        var curValid = splitBase58Key(cur).valid32;
+        if (!curValid && key.length > cur.length) {
+          byId[id] = key;
+          if (tailPw && !pwById[id]) pwById[id] = tailPw;
+        }
+      }
+      if (tailPw && !pwById[id]) pwById[id] = tailPw;
     }
 
-    // 2) 混淆/插字/全角字符容错匹配（v2 Base58 指纹）
+    // 1) 保留 Base64 符号(+/=_-)的链接（兼容 PrivateBin v1 和常规链接）
+    // PrivateBin 阅后即焚链接的密钥前缀为 "#-"，Base58 情况下剥离前缀
+    var v1Re = /\?([0-9a-fA-F]{8,32})#(-?)([A-Za-z0-9+/=_-]{16,96})/g;
+    function scanV1(source) {
+      var m;
+      v1Re.lastIndex = 0;
+      while ((m = v1Re.exec(source)) !== null) {
+        var id1 = m[1].toLowerCase();
+        var before1 = source.slice(Math.max(0, m.index - 80), m.index);
+        var host1 = detectHost(before1, hosts);
+        if (!host1) continue;
+        var prefix1 = m[2];
+        var rawKey1 = stripTrailingDate(m[3], 16);
+        var key1 = rawKey1;
+        var tail1 = '';
+        if (isBase58Text(rawKey1)) {
+          var sp1 = splitBase58Key(rawKey1);
+          key1 = sp1.key;
+          tail1 = sp1.tail;
+        } else if (prefix1 === '-') {
+          key1 = '-' + rawKey1;
+        }
+        putLink(id1, key1, host1, m.index, tail1 ? cleanGluedPassword(tail1) : '');
+      }
+    }
+    scanV1(norm);
+    if (loose !== norm) scanV1(loose);
+
+    // 2) 混淆/空格/插字/全角字符容错匹配（v2 Base58 指纹）
     var v2Re = /\?([0-9a-fA-F]{8,32})#([1-9A-HJ-NP-Za-km-z]{16,80})/g;
-    while ((m = v2Re.exec(compact)) !== null) {
-      var id2 = m[1].toLowerCase();
-      var key2 = m[2].substring(0, 46);
-      var before2 = compact.slice(Math.max(0, m.index - 64), m.index);
+    var m2;
+    while ((m2 = v2Re.exec(compact)) !== null) {
+      var id2 = m2[1].toLowerCase();
+      var before2 = compact.slice(Math.max(0, m2.index - 64), m2.index);
       var host2 = detectHost(before2, hosts);
       if (!host2) continue;
-      if (!byId[id2]) {
-        byId[id2] = key2; hostById[id2] = host2; posById[id2] = m.index; order.push(id2);
-      } else if (/^[1-9A-HJ-NP-Za-km-z]+$/.test(byId[id2])
-                 && byId[id2].length < 43 && key2.length > byId[id2].length) {
-        byId[id2] = key2; hostById[id2] = host2;
-      }
+      var sp2 = splitBase58Key(m2[2]);
+      var tail2 = sp2.tail ? cleanGluedPassword(sp2.tail) : '';
+      // compact 会跨中文/空格把后续 ASCII 拼到密钥尾部；只有纯数字紧贴密码才可信
+      if (tail2 && !/^\d{2,12}$/.test(sp2.tail)) tail2 = '';
+      putLink(id2, sp2.key, host2, m2.index, tail2);
     }
 
     var out = [];
     for (var i = 0; i < order.length && out.length < MAX_LINKS_PER_BLOCK; i++) {
       var id = order[i];
-      out.push({ url: 'https://' + hostById[id] + '/?' + id + '#' + byId[id], pos: posById[id] || 0 });
+      out.push({
+        url: 'https://' + hostById[id] + '/?' + id + '#' + byId[id],
+        pos: posById[id] || 0,
+        gluedPw: pwById[id] || ''
+      });
     }
 
     // 3) notes.henr.ee 新外链：允许自定义 slug / 不同长度，日期粘连自动剥离
@@ -1018,7 +1118,7 @@
   function findPasswordsWithPos(text) {
     var out = [], seen = {};
     function addPw(v, pos) {
-      v = String(v || '').trim();
+      v = cleanPassword(v);
       if (!v || v.length < 2) return;
       if (PW_SKIP_RE.test(v)) return;
       if (/^https?:\/\//i.test(v) || /\.(org|com|net|to|fr)\//i.test(v)) return;
@@ -1027,7 +1127,7 @@
         out.push({ pw: v, pos: pos });
       }
     }
-    var re = /(?:密码|口令|提取码|暗号|password|passwd|pwd|pass|pw|key)\s*(?:[:：=是为]|\s)\s*[「『"'【\[]?([^\s，。；！？、,\n\r"'」』】\]]{2,40})[」』"'】\]]?/gi;
+    var re = /(?:密码|口令|提取码|暗号|password|passwd|pwd|pass|pw|key)(?:\s*(?:[:：=是为]|\s)\s*|(?:统一为?|全部为?|都是|全为?|均为?|统一)\s*)[「『"'【\[]?([^\s，。；！？、,…\n\r"'」』】\]]{2,40})[」』"'】\]]?/gi;
     var m;
     while ((m = re.exec(text)) !== null) addPw(m[1], m.index);
     // 兼容“密码mouko”这种没有冒号/空格的紧贴写法（密码为 ASCII 字符时）
@@ -1124,10 +1224,17 @@
     var s = loadStore();
     var e = s[key];
     if (!e || typeof e !== 'object') return { sticky: '', pws: [] };
-    return { sticky: e.sticky || '', pws: Array.isArray(e.pws) ? e.pws : [] };
+    var rawPws = Array.isArray(e.pws) ? e.pws : [];
+    var pws = [];
+    for (var i = 0; i < rawPws.length; i++) {
+      var cp = cleanPassword(rawPws[i]);
+      if (cp && cp.length >= 2 && pws.indexOf(cp) < 0) pws.push(cp);
+    }
+    return { sticky: cleanPassword(e.sticky || ''), pws: pws };
   }
 
   function rememberPw(key, p) {
+    p = cleanPassword(p);
     if (!key || !p || p.length < 2) return;
     var s = loadStore();
     var e = s[key] || { sticky: '', pws: [] };
@@ -1144,6 +1251,8 @@
 
   function setStickyPw(key, p) {
     if (!key) return;
+    p = cleanPassword(p);
+    if (!p || p.length < 2) return;
     var s = loadStore();
     var e = s[key] || { sticky: '', pws: [] };
     e.sticky = p;
@@ -1153,7 +1262,10 @@
 
   function candidatesFor(floorPws, sticky, memory) {
     var out = [];
-    function add(p) { if (p && out.indexOf(p) < 0 && out.length < 8) out.push(p); }
+    function add(p) {
+      p = cleanPassword(p);
+      if (p && p.length >= 2 && out.indexOf(p) < 0 && out.length < 8) out.push(p);
+    }
     if (Array.isArray(floorPws)) {
       for (var f = 0; f < floorPws.length; f++) add(floorPws[f]);
     } else {
@@ -2166,6 +2278,12 @@
           if (cardCount() >= MAX_CARDS) { capped = true; break; }
           var url = links[k].url;
           var floorPws = floorPasswordsNear(pwItems, links[k].pos);
+          if (links[k].gluedPw) {
+            if (floorPws.indexOf(links[k].gluedPw) < 0) floorPws.unshift(links[k].gluedPw);
+            rememberPw(tkey, links[k].gluedPw);
+            if (!entry.pws) entry.pws = [];
+            if (entry.pws.indexOf(links[k].gluedPw) < 0) entry.pws.push(links[k].gluedPw);
+          }
           var pws = candidatesFor(floorPws, stickyPw, entry.pws);
 
           var card = makeCard(links.length > 1 ? ('外链 ' + (k + 1) + '/' + links.length) : '');
@@ -2194,7 +2312,7 @@
     _dbg: {
       threadKey: threadKey, entry: threadEntry, cands: candidatesFor,
       pw: findPassword, pws: findPasswordsWithPos, nearPws: floorPasswordsNear,
-      links: findLinks, cardCount: cardCount, hosts: allHosts,
+      links: findLinks, linkItems: findLinksDetailed, cardCount: cardCount, hosts: allHosts,
       expired: isExpiredError
     }
   };

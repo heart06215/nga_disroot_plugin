@@ -176,6 +176,48 @@ function testDetection(plugin, label) {
   assert(plugin._dbg.pw('密码: abc12345') === 'abc12345', label + ': basic password detection failed');
   assert(plugin._dbg.pw('密码mouko先发这么多') === 'mouko', label + ': glued ASCII password failed');
   assert(plugin._dbg.pw('提取码：「龙猫」') === '龙猫', label + ': chinese quoted password failed');
+  assert(plugin._dbg.pw('密码mouko2024-7-1') === 'mouko', label + ': floor date glued to password not stripped');
+  assert(plugin._dbg.pw('pass：flash2025-10-11') === 'flash', label + ': labeled password with glued date failed');
+  assert(plugin._dbg.pw('密码：102511省流：有大量R-18内容，被迫使用外链') === '102511',
+    label + ': commentary glued after numeric password not stripped');
+  assert(plugin._dbg.pw('pass:glass…我服了，以为是小偷') === 'glass',
+    label + ': punctuation commentary glued after password not stripped');
+  assert(plugin._dbg.pw('密码统一为inference') === 'inference',
+    label + ': sticky phrase 密码统一为xxx failed');
+  assert(plugin._dbg.pw('密码：beifang06-30') === 'beifang', label + ': short date glued to password not stripped');
+
+  // 50 帖实测变体：插密/码、域名点后空格、密钥后紧贴密码、密码标签前紧贴密钥
+  const realKey1 = '6VJGqrB2HpUWxNpdz7ocJgxf15HmE4VWdUrCgzoDoS4m';
+  const realKey2 = 'H2FDa7DQd6znJUsfB5sDa64zY3WYApygqnB4NtTbKG7A';
+  const realKey3 = 'Cv1JM4j7dirT6fJi5SYCs3229dfu83XjzfAT59LHckLN';
+  const realText = [
+    '后记外链 没bin.disroot.org/?密4681b4ea28e237b8#码-344KonhdnhQ91gwpVLpMju9veaejpwXj1NRB6dPYHU9Z',
+    'bin. disroot. org/?5ccaaf683048bd73#' + realKey1 + '114514   网页文本',
+    'ht删tps://bin.disroot.org/?6d4875fbac42fd88#33n9pfmi7Y41412X4WbpUuWnq7删oRFFNLStvuJayhkaDh 密码：beifang06-30',
+    'bin.disro ot.org/?e5e10 f70093f6b1f#D PhNYQ Zfg9hXoMA8PSDzgJ3KF3g CMWZNKCSLwMEqRzfK密码：grass2025-10-15',
+    'https://bin.disroot.org/?b40755928bac7f2f#H2FDa7DQd6znJUsfB5sDa64zY3WYApygqnB4NtTbKG7Apass:glass…我服了',
+    'https://bin.disroot.org/?9603b801c3fbf2d3#' + realKey3 + '密码统一为inference',
+    'https://bin.disroot.org/?e685b63c17b301d5#Au4na6pEALs3USewVAvLx8rhxvYuUNuLPr39Fha3Up1H密码：102511省流：有大量R-18内容'
+  ].join('\n');
+  const realItems = plugin._dbg.linkItems(realText);
+  const realUrls = realItems.map((x) => x.url);
+  assert(realUrls.includes('https://bin.disroot.org/?4681b4ea28e237b8#344KonhdnhQ91gwpVLpMju9veaejpwXj1NRB6dPYHU9Z'),
+    label + ': inserted 密/码 around id/key not handled');
+  assert(realUrls.includes('https://bin.disroot.org/?5ccaaf683048bd73#' + realKey1),
+    label + ': spaced host + glued trailing password key not trimmed');
+  const glued114514 = realItems.find((x) => x.url.includes('5ccaaf683048bd73'));
+  assert(glued114514 && glued114514.gluedPw === '114514',
+    label + ': password glued after key not captured: ' + JSON.stringify(glued114514));
+  assert(realUrls.includes('https://bin.disroot.org/?6d4875fbac42fd88#33n9pfmi7Y41412X4WbpUuWnq7oRFFNLStvuJayhkaDh'),
+    label + ': ht删tps/key 删 variant failed');
+  assert(realUrls.includes('https://bin.disroot.org/?e5e10f70093f6b1f#DPhNYQZfg9hXoMA8PSDzgJ3KF3gCMWZNKCSLwMEqRzfK'),
+    label + ': spaced host/id/key variant failed');
+  assert(realUrls.includes('https://bin.disroot.org/?9603b801c3fbf2d3#' + realKey3),
+    label + ': key followed immediately by 密码统一为 text not trimmed');
+  const realPws = plugin._dbg.pws(realText).map((x) => x.pw);
+  ['beifang', 'grass', 'glass', 'inference', '102511'].forEach((p) => {
+    assert(realPws.includes(p), label + ': real post password missing ' + p + ' in ' + JSON.stringify(realPws));
+  });
 
   // 单楼多密码就近匹配
   const text = '第一段 提取码: first11 后面还有很多字凑数凑数凑数凑数 第二段 密码: second22';
