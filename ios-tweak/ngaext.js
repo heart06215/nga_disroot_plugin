@@ -1176,7 +1176,7 @@
   var AUTO_RETRY_OTHER_MAX = 2;
   var AUTO_RETRY_TRANSIENT_DELAYS = [1000, 2000, 4000, 8000, 12000];
   var AUTO_RETRY_OTHER_DELAYS = [1500, 4000];
-  var STYLE_ID = 'ngaext-style-v9';
+  var STYLE_ID = 'ngaext-style-v10';
   var THEME_KEY = 'ngaext.theme.v3';
   var PREVIEW_KEY = 'ngaext.preview.v2';
   var SHOW_FULL_KEY = 'ngaext.showFull';
@@ -1769,10 +1769,10 @@
     st.textContent = [
       ':root{--ngaext-fs:15px;}',
       '.ngaext-card{position:relative;margin:10px auto 8px auto;max-width:960px;padding:13px 15px 12px 17px;',
-      'background:linear-gradient(180deg,#EFE2C6 0%,#E5D4B0 100%) !important;',
-      'border:1.5px solid #B68F46 !important;border-radius:9px !important;',
-      'box-shadow:0 3px 12px rgba(92,64,18,.22), inset 0 1px 0 rgba(255,248,232,.55) !important;',
-      'color:#261D12 !important;font-size:var(--ngaext-fs,15px) !important;line-height:1.72 !important;',
+      'background:linear-gradient(180deg,#FDF9F1 0%,#FAF3E6 100%) !important;',
+      'border:1.5px solid #B68F46 !important;border-bottom:4px solid #8A6118 !important;border-radius:9px !important;',
+      'box-shadow:0 4px 12px rgba(92,64,18,.20), inset 0 1px 0 #FFFDF8 !important;',
+      'color:#2F271C !important;font-size:var(--ngaext-fs,15px) !important;line-height:1.72 !important;',
       'font-family:-apple-system,"Noto Sans SC",sans-serif !important;text-align:left !important;overflow:hidden;}',
       '.ngaext-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;',
       'background:linear-gradient(180deg,#A67A28 0%,#8A6118 55%,#6E4B10 100%);}',
@@ -1781,13 +1781,13 @@
       '.ngaext-head{display:flex;align-items:center;gap:7px;margin:0 0 7px 0;padding-bottom:7px;',
       'border-bottom:1px solid rgba(138,97,24,.32);}',
       '.ngaext-dot{width:7px;height:7px;background:#C8A44D;transform:rotate(45deg);flex:0 0 auto;}',
-      '.ngaext-title{font-size:13px !important;font-weight:700 !important;letter-spacing:.4px;color:#6E4D12 !important;}',
+      '.ngaext-title{font-size:13px !important;font-weight:700 !important;letter-spacing:.4px;color:#8A6A22 !important;}',
       '.ngaext-idx{margin-left:auto;font-size:11px !important;color:#A08B63 !important;}',
       '.ngaext-mode,.ngaext-settings{flex:0 0 auto;width:24px;height:24px;line-height:22px;padding:0;text-align:center;',
       'background:#FFFDF8 !important;border:1px solid #D8BE84 !important;border-radius:50% !important;',
       'color:#8A6A22 !important;font-size:13px !important;cursor:pointer;}',
       '.ngaext-settings{margin-left:2px;}',
-      '.ngaext-body{position:relative;z-index:1;color:#261D12 !important;white-space:pre-wrap;word-break:break-word;font-size:var(--ngaext-fs,15px) !important;}',
+      '.ngaext-body{position:relative;z-index:1;color:#33291C !important;white-space:pre-wrap;word-break:break-word;font-size:var(--ngaext-fs,15px) !important;}',
       '.ngaext-md{white-space:normal;line-height:1.72;}',
       '.ngaext-md p{margin:0 0 8px 0;}.ngaext-md p:last-child{margin-bottom:0;}',
       '.ngaext-md h1,.ngaext-md h2,.ngaext-md h3{margin:10px 0 6px 0;color:#6B4E12;font-weight:700;}',
@@ -1803,10 +1803,10 @@
       '.ngaext-att img{max-width:100%;height:auto;border-radius:6px;display:block;margin-bottom:6px;}',
       '.ngaext-att a{color:#8A6A22;font-size:12px;text-decoration:underline;}',
       '.ngaext-fade{position:absolute;left:0;right:0;bottom:0;height:64px;pointer-events:none;',
-      'background:linear-gradient(180deg,rgba(229,212,176,0) 0%,rgba(229,212,176,.92) 70%,#E5D4B0 100%);}',
+      'background:linear-gradient(180deg,rgba(250,243,230,0) 0%,rgba(250,243,230,.92) 70%,#FAF3E6 100%);}',
       '.ngaext-more{position:relative;z-index:2;display:block;width:100%;margin:10px 0 0 0;padding:9px 12px;',
-      'background:#FBF4E4 !important;border:1px solid #B68F46 !important;border-radius:7px !important;',
-      'color:#6E4D12 !important;font-size:13px !important;font-weight:600;letter-spacing:.3px;',
+      'background:#FFFDF8 !important;border:1px solid #B68F46 !important;border-radius:7px !important;',
+      'color:#8A6A22 !important;font-size:13px !important;font-weight:600;letter-spacing:.3px;',
       'cursor:pointer;text-align:center;font-family:inherit !important;}',
       '.ngaext-nav{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px 0;}',
       '.ngaext-nav button{padding:4px 9px;border:1px solid #D8BE84;border-radius:6px;background:#FFFDF8;',
