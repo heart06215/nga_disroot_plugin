@@ -18,8 +18,16 @@ public class PbClientTest {
         assertTrue(PbClient.isAllowedUrl("https://paste.mozilla.org/?0123456789abcdef#key"));
         assertTrue(PbClient.isAllowedUrl("https://bin.idrix.fr/?0123456789abcdef#key"));
         assertTrue(PbClient.isAllowedUrl("https://notes.henr.ee/untitled-t3j9wn"));
+        assertTrue(PbClient.isAllowedUrl("https://rentry.co/abc123"));
+        assertTrue(PbClient.isAllowedUrl("https://rentry.org/abc123"));
+        assertTrue(PbClient.isAllowedUrl("https://pastebin.com/AbCd1234"));
+        assertTrue(PbClient.isAllowedUrl("https://dpaste.org/xyz99"));
+        assertTrue(PbClient.isAllowedUrl("https://dpaste.com/XYZ99"));
+        assertTrue(PbClient.isAllowedUrl("https://paste.rs/abc12"));
+        assertTrue(PbClient.isAllowedUrl("https://paste.ee/p/abcde"));
 
         assertFalse(PbClient.isAllowedUrl("http://paste.to/?0123456789abcdef#key"));
+        assertFalse(PbClient.isAllowedUrl("http://rentry.co/abc123"));
         assertFalse(PbClient.isAllowedUrl("https://example.com/?0123456789abcdef#key"));
         assertFalse(PbClient.isAllowedUrl("https://evil-disroot.org/?0123456789abcdef#key"));
         assertFalse(PbClient.isAllowedUrl("file:///data/local/tmp/paste"));
@@ -28,6 +36,19 @@ public class PbClientTest {
         assertTrue(PbClient.isAllowedUrl("https://bin.example.org/?0123456789abcdef#key", extra));
         assertFalse(PbClient.isAllowedUrl("http://bin.example.org/?0123456789abcdef#key", extra));
         assertFalse(PbClient.isAllowedUrl("https://other.example.org/?0123456789abcdef#key", extra));
+    }
+
+    @Test
+    public void plainPasteRawUrlMappingsWork() {
+        assertEquals("https://rentry.co/abc/raw", PbClient.plainPasteRawUrl("https://rentry.co/abc"));
+        assertEquals("https://rentry.org/abc/raw", PbClient.plainPasteRawUrl("https://rentry.org/abc/raw"));
+        assertEquals("https://pastebin.com/raw/AbC12", PbClient.plainPasteRawUrl("https://pastebin.com/AbC12"));
+        assertEquals("https://pastebin.com/raw/AbC12", PbClient.plainPasteRawUrl("https://pastebin.com/raw/AbC12"));
+        assertEquals("https://dpaste.org/xyz1/raw", PbClient.plainPasteRawUrl("https://dpaste.org/xyz1"));
+        assertEquals("https://dpaste.com/XYZ1.txt", PbClient.plainPasteRawUrl("https://dpaste.com/XYZ1"));
+        assertEquals("https://paste.rs/ab12", PbClient.plainPasteRawUrl("https://paste.rs/ab12"));
+        assertEquals("https://paste.ee/r/p123", PbClient.plainPasteRawUrl("https://paste.ee/p/p123"));
+        assertNull(PbClient.plainPasteRawUrl("https://paste.to/?0123456789abcdef#key"));
     }
 
     @Test

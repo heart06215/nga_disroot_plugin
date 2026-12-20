@@ -14,12 +14,15 @@
 // @match        *://g.nga.cn/thread.php*
 // @grant        GM_xmlhttpRequest
 // @connect      *
+// @updateURL    https://raw.githubusercontent.com/heart06215/nga_disroot_plugin/main/userscript/ngaext.user.js
+// @downloadURL  https://raw.githubusercontent.com/heart06215/nga_disroot_plugin/main/userscript/ngaext.user.js
 // @run-at       document-end
 // @license      GPL-3.0
 // ==/UserScript==
 
 (function () {
 __SHARED_PRIVATEBIN__
+__SHARED_DECODERS__
 
   var MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
   var inflightMap = {};
@@ -90,13 +93,44 @@ __SHARED_PRIVATEBIN__
     };
   })();
 
+  function plainPasteRawUrl(urlStr) {
+    try {
+      var u = new URL(urlStr);
+      var h = u.hostname.toLowerCase();
+      var p = u.pathname.replace(/\/+$/, '');
+      if (h === 'rentry.co' || h === 'rentry.org') {
+        return { url: 'https://' + h + (p.slice(-4) === '/raw' ? p : (p + '/raw')), format: 'markdown', host: h };
+      }
+      if (h === 'pastebin.com') {
+        if (p.indexOf('/raw/') === 0) return { url: 'https://pastebin.com' + p, format: 'plaintext', host: h };
+        return { url: 'https://pastebin.com/raw' + p, format: 'plaintext', host: h };
+      }
+      if (h === 'dpaste.org') {
+        return { url: 'https://dpaste.org' + (p.slice(-4) === '/raw' ? p : (p + '/raw')), format: 'plaintext', host: h };
+      }
+      if (h === 'dpaste.com') {
+        return { url: 'https://dpaste.com' + (p.slice(-4) === '.txt' ? p : (p + '.txt')), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.rs') {
+        return { url: 'https://paste.rs' + p, format: 'plaintext', host: h };
+      }
+      if (h === 'paste.ee') {
+        if (p.indexOf('/p/') === 0) return { url: 'https://paste.ee/r/' + p.slice(3), format: 'plaintext', host: h };
+        return { url: 'https://paste.ee' + p, format: 'plaintext', host: h };
+      }
+    } catch (e) {}
+    return null;
+  }
+
   function isAllowedUrl(urlStr, extraHosts) {
     try {
       var u = new URL(urlStr);
       if (u.protocol !== 'https:') return false;
       var host = u.hostname.toLowerCase();
       if (host === 'paste.to' || host === 'notes.henr.ee' || host === 'disroot.org' || host.slice(-12) === '.disroot.org' ||
-          host === 'privatebin.net' || host === 'paste.mozilla.org' || host === 'bin.idrix.fr') {
+          host === 'privatebin.net' || host === 'paste.mozilla.org' || host === 'bin.idrix.fr' ||
+          host === 'rentry.co' || host === 'rentry.org' || host === 'pastebin.com' ||
+          host === 'dpaste.org' || host === 'dpaste.com' || host === 'paste.rs' || host === 'paste.ee') {
         return true;
       }
       if (Array.isArray(extraHosts)) {
@@ -108,21 +142,21 @@ __SHARED_PRIVATEBIN__
     } catch (e) { return false; }
   }
 
-  function gmFetchText(url, extraHosts) {
+  function gmFetchText(url, extraHosts, expectJson) {
     return new Promise(function (resolve, reject) {
       var reqUrl = url.split('#')[0];
       if (!isAllowedUrl(reqUrl, extraHosts)) {
         return reject(new Error('不支持的链接域名'));
       }
+      var headers = expectJson
+        ? { 'X-Requested-With': 'JSONHttpRequest', 'Accept': 'application/json' }
+        : { 'Accept': 'text/plain,*/*' };
       if (typeof GM_xmlhttpRequest === 'function') {
         GM_xmlhttpRequest({
           method: 'GET',
           url: reqUrl,
           timeout: 25000,
-          headers: {
-            'X-Requested-With': 'JSONHttpRequest',
-            'Accept': 'application/json'
-          },
+          headers: headers,
           onload: function (res) {
             if (res.finalUrl && !isAllowedUrl(res.finalUrl, extraHosts)) {
               return reject(new Error('重定向目标不在信任域名白名单内'));
@@ -132,7 +166,7 @@ __SHARED_PRIVATEBIN__
             var body = String(res.responseText || '');
             if (body.length > MAX_RESPONSE_BYTES) return reject(new Error('响应体超过大小上限'));
             body = body.replace(/^\uFEFF/, '');
-            if (body.trim().charAt(0) !== '{') {
+            if (expectJson && body.trim().charAt(0) !== '{') {
               return reject(new Error('站点返回了非 PrivateBin 内容（可能正在维护或被拦截）'));
             }
             resolve(body);
@@ -141,9 +175,7 @@ __SHARED_PRIVATEBIN__
           ontimeout: function () { reject(new Error('请求超时')); }
         });
       } else if (typeof fetch === 'function') {
-        fetch(reqUrl, {
-          headers: { 'X-Requested-With': 'JSONHttpRequest', 'Accept': 'application/json' }
-        }).then(function (r) {
+        fetch(reqUrl, { headers: headers }).then(function (r) {
           if (r.url && !isAllowedUrl(r.url, extraHosts)) throw new Error('重定向目标不在信任域名白名单内');
           if (r.status === 404 || r.status === 410) throw new Error('外链已失效（内容不存在或已被删除）');
           if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -151,7 +183,7 @@ __SHARED_PRIVATEBIN__
         }).then(function (body) {
           if (body.length > MAX_RESPONSE_BYTES) throw new Error('响应体超过大小上限');
           body = body.replace(/^\uFEFF/, '');
-          if (body.trim().charAt(0) !== '{') throw new Error('站点返回了非 PrivateBin 内容');
+          if (expectJson && body.trim().charAt(0) !== '{') throw new Error('站点返回了非 PrivateBin 内容');
           resolve(body);
         }, reject);
       } else {
@@ -168,11 +200,15 @@ __SHARED_PRIVATEBIN__
           return;
         }
         var key = url + '\n' + JSON.stringify(pws || []);
+        var plainInfo = plainPasteRawUrl(url);
         var isNote = PrivateBin.isNoteUrl(url);
-        var fetchUrl = isNote ? PrivateBin.noteApiUrl(url) : url;
+        var fetchUrl = plainInfo ? plainInfo.url : (isNote ? PrivateBin.noteApiUrl(url) : url);
         if (!inflightMap[key]) {
-          inflightMap[key] = gmFetchText(fetchUrl, extraHosts).then(function (jsonText) {
-            return isNote ? PrivateBin.decryptNote(jsonText, url, pws) : PrivateBin.decrypt(jsonText, url, pws);
+          inflightMap[key] = gmFetchText(fetchUrl, extraHosts, !plainInfo).then(function (rawText) {
+            if (plainInfo) {
+              return { ok: true, plain: true, text: rawText, format: plainInfo.format, domain: plainInfo.host, chars: rawText.length };
+            }
+            return isNote ? PrivateBin.decryptNote(rawText, url, pws) : PrivateBin.decrypt(rawText, url, pws);
           }).then(function (payload) {
             if (payload && payload.ok) USER_DB.put(url, payload);
             return payload;

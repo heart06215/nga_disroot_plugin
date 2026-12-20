@@ -244,8 +244,10 @@
   renderLinks();
 
   if (typeof fetch === 'function') {
-    fetch('https://api.github.com/repos/' + REPO + '/releases/latest')
-      .then(function (r) { return r.ok ? r.json() : null; })
+    var apiUrl = 'https://api.github.com/repos/' + REPO + '/releases/latest';
+    fetch('https://gh-proxy.com/' + apiUrl)
+      .then(function (r) { return r.ok ? r.json() : fetch(apiUrl).then(function (r2) { return r2.ok ? r2.json() : null; }); })
+      .catch(function () { return fetch(apiUrl).then(function (r2) { return r2.ok ? r2.json() : null; }).catch(function () { return null; }); })
       .then(function (d) {
         if (d && d.tag_name) {
           latestTag = d.tag_name;

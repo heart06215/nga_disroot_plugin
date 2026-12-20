@@ -33,6 +33,9 @@ public final class PbClient {
         if (isHenrNoteUrl(urlWithFragment)) {
             return resolveHenrNote(urlWithFragment, passwords);
         }
+        if (plainPasteRawUrl(urlWithFragment) != null) {
+            return resolvePlainPaste(urlWithFragment, extraHosts);
+        }
         int hash = urlWithFragment.indexOf('#');
         if (hash < 0) throw new IllegalArgumentException("链接缺少解密密钥片段");
         String base = urlWithFragment.substring(0, hash);
@@ -243,7 +246,58 @@ public final class PbClient {
         return isAllowedUrl(url, null);
     }
 
-    /** 只允许内置 PrivateBin 站点或用户显式添加的合法 HTTPS 域名 */
+    static String plainPasteRawUrl(String url) {
+        try {
+            URL u = new URL(url);
+            if (!"https".equalsIgnoreCase(u.getProtocol())) return null;
+            String host = u.getHost();
+            if (host == null) return null;
+            host = host.toLowerCase(Locale.ROOT);
+            String path = u.getPath() == null ? "" : u.getPath();
+            while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            if (path.length() < 2) return null;
+            if (host.equals("rentry.co") || host.equals("rentry.org")) {
+                return "https://" + host + (path.endsWith("/raw") ? path : (path + "/raw"));
+            }
+            if (host.equals("pastebin.com")) {
+                return "https://pastebin.com" + (path.startsWith("/raw/") ? path : ("/raw" + path));
+            }
+            if (host.equals("dpaste.org")) {
+                return "https://dpaste.org" + (path.endsWith("/raw") ? path : (path + "/raw"));
+            }
+            if (host.equals("dpaste.com")) {
+                return "https://dpaste.com" + (path.endsWith(".txt") ? path : (path + ".txt"));
+            }
+            if (host.equals("paste.rs")) {
+                return "https://paste.rs" + path;
+            }
+            if (host.equals("paste.ee")) {
+                return "https://paste.ee" + (path.startsWith("/p/") ? ("/r/" + path.substring(3)) : path);
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    static PbCrypto.DecryptResult resolvePlainPaste(String url, String[] extraHosts) throws Exception {
+        String rawUrl = plainPasteRawUrl(url);
+        if (rawUrl == null) throw new IllegalArgumentException("不支持的纯文本粘贴板链接");
+        String host = domainOf(url).toLowerCase(Locale.ROOT);
+        String body;
+        try {
+            body = fetchRaw(rawUrl, extraHosts, false);
+        } catch (IOException e) {
+            String msg = String.valueOf(e.getMessage());
+            if (msg.contains("HTTP 404") || msg.contains("HTTP 410")) {
+                throw new IllegalArgumentException("外链已失效（内容不存在或已被删除）");
+            }
+            throw e;
+        }
+        String fmt = (host.equals("rentry.co") || host.equals("rentry.org")) ? "markdown" : "plaintext";
+        return new PbCrypto.DecryptResult(body, fmt, "", "", "");
+    }
+
+    /** 只允许内置 PrivateBin/粘贴板站点或用户显式添加的合法 HTTPS 域名 */
     static boolean isAllowedUrl(String url, String[] extraHosts) {
         try {
             URL u = new URL(url);
@@ -257,7 +311,14 @@ public final class PbClient {
                     || host.endsWith(".disroot.org")
                     || host.equals("privatebin.net")
                     || host.equals("paste.mozilla.org")
-                    || host.equals("bin.idrix.fr")) {
+                    || host.equals("bin.idrix.fr")
+                    || host.equals("rentry.co")
+                    || host.equals("rentry.org")
+                    || host.equals("pastebin.com")
+                    || host.equals("dpaste.org")
+                    || host.equals("dpaste.com")
+                    || host.equals("paste.rs")
+                    || host.equals("paste.ee")) {
                 return true;
             }
             if (extraHosts != null) {
@@ -292,6 +353,10 @@ public final class PbClient {
     }
 
     static String fetch(String url, String[] extraHosts) throws IOException {
+        return fetchRaw(url, extraHosts, true);
+    }
+
+    static String fetchRaw(String url, String[] extraHosts, boolean expectJson) throws IOException {
         String current = url;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (!isAllowedUrl(current, extraHosts)) {
@@ -303,8 +368,12 @@ public final class PbClient {
                 c.setConnectTimeout(15000);
                 c.setReadTimeout(25000);
                 c.setInstanceFollowRedirects(false);
-                c.setRequestProperty("X-Requested-With", "JSONHttpRequest");
-                c.setRequestProperty("Accept", "application/json");
+                if (expectJson) {
+                    c.setRequestProperty("X-Requested-With", "JSONHttpRequest");
+                    c.setRequestProperty("Accept", "application/json");
+                } else {
+                    c.setRequestProperty("Accept", "text/plain,*/*");
+                }
                 c.setRequestProperty("Accept-Encoding", "gzip");
                 c.setRequestProperty("Connection", "keep-alive");
                 c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12; wv) AppleWebKit/537.36");
@@ -337,7 +406,7 @@ public final class PbClient {
                 is.close();
                 String body = new String(out.toByteArray(), StandardCharsets.UTF_8);
                 if (!body.isEmpty() && body.charAt(0) == '\uFEFF') body = body.substring(1);
-                if (!body.trim().startsWith("{")) {
+                if (expectJson && !body.trim().startsWith("{")) {
                     throw new IOException("站点返回了非 PrivateBin 内容（可能正在维护或被拦截）");
                 }
                 return body;

@@ -242,6 +242,8 @@ public class Bridge {
             if (PbClient.isHenrNoteUrl(url)) {
                 o.put("kind", "henr");
                 if (res.matchedPassword.isEmpty()) o.put("plain", true);
+            } else if (PbClient.plainPasteRawUrl(url) != null) {
+                o.put("plain", true);
             }
             if (!res.attachment.isEmpty()) {
                 o.put("attachment", res.attachment);

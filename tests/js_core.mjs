@@ -326,7 +326,75 @@ async function main() {
   assert(out1 && out1.ok && out1.text === 'Hello PrivateBin v1 SJCL', 'v1 SJCL CCM decrypt failed');
   assert(out1.matchedPassword === 'v1secret', 'v1 matchedPassword missing');
 
-  console.log('js_core: OK (android/ios/userscript, v1+v2, proximity passwords, tid, pure-JS inflate)');
+  // 新纯文本粘贴板外链识别
+  const plainOut = android._dbg.links(
+    '看这里 https://rentry.co/demo-slug 和 pastebin.com/AbCd1234 还有 dpaste.org/xyz99、dpaste.com/XYZ99、paste.rs/ab12、paste.ee/p/pqrs1'
+  );
+  assert(plainOut.includes('https://rentry.co/demo-slug'), 'rentry.co missing');
+  assert(plainOut.includes('https://pastebin.com/AbCd1234'), 'pastebin.com missing');
+  assert(plainOut.includes('https://dpaste.org/xyz99'), 'dpaste.org missing');
+  assert(plainOut.includes('https://dpaste.com/XYZ99'), 'dpaste.com missing');
+  assert(plainOut.includes('https://paste.rs/ab12'), 'paste.rs missing');
+  assert(plainOut.includes('https://paste.ee/p/pqrs1'), 'paste.ee missing');
+
+  // 本地特殊密文解码测试（兽音、自定义文言4字、核心价值观、Base64、摩斯、URL、Hex、零宽、ROT13）
+  function encodeRoar(str, dict) {
+    let hex = '';
+    for (let i = 0; i < str.length; i++) hex += str.charCodeAt(i).toString(16).padStart(4, '0');
+    let out = dict[3] + dict[1] + dict[0];
+    for (let i = 0; i < hex.length; i++) {
+      const k = (parseInt(hex[i], 16) + (i % 16)) % 16;
+      out += dict[k >> 2] + dict[k & 3];
+    }
+    return out + dict[2];
+  }
+  const dec = android._decoders;
+  const beast = encodeRoar('测试兽音', ['嗷', '呜', '啊', '~']);
+  const bHit = dec.decodeRoarSegment(beast);
+  assert(bHit && bHit.text === '测试兽音', 'roar beast decode failed: ' + JSON.stringify(bHit));
+
+  const classical = encodeRoar('文言测试', ['之', '乎', '者', '也']);
+  const cHit = dec.decodeRoarSegment(classical);
+  assert(cHit && cHit.text === '文言测试', '4-char classical decode failed: ' + JSON.stringify(cHit));
+
+  const cvWords = '富强民主文明和谐自由平等公正法治爱国敬业诚信友善';
+  const cvHex = Buffer.from('你好世界', 'utf8').toString('hex');
+  let cvDuo = [];
+  for (const ch of cvHex) {
+    const n = parseInt(ch, 16);
+    if (n < 10) cvDuo.push(n);
+    else cvDuo.push(10, n - 10);
+  }
+  const cvCipher = cvDuo.map((d) => cvWords.slice(d * 2, d * 2 + 2)).join('');
+  const cvHit = dec.decodeCoreValues(cvCipher);
+  assert(cvHit && cvHit.text === '你好世界', 'core-values decode failed: ' + JSON.stringify(cvHit));
+
+  const b64Str = Buffer.from('这是一段Base64隐藏正文', 'utf8').toString('base64');
+  const b64Hits = dec.scanLocalCiphers('密文：' + b64Str);
+  assert(b64Hits.some((h) => h.text === '这是一段Base64隐藏正文'), 'base64 auto decode failed');
+
+  const mHits = dec.decodeMorse('.... . .-.. .-.. --- / .-- --- .-. .-.. -..');
+  assert(mHits.some((h) => h.text === 'HELLO WORLD'), 'morse decode failed');
+
+  const urlHits = dec.scanLocalCiphers('内容 ' + encodeURIComponent('测试URL解码'));
+  assert(urlHits.some((h) => h.text === '测试URL解码'), 'url decode failed');
+
+  const hexHits = dec.scanLocalCiphers('十六进制 ' + Buffer.from('测试Hex解码', 'utf8').toString('hex'));
+  assert(hexHits.some((h) => h.text === '测试Hex解码'), 'hex decode failed');
+
+  const zwSecret = Buffer.from('隐藏内容', 'utf8');
+  let zw = '';
+  for (const b of zwSecret) {
+    const bits = b.toString(2).padStart(8, '0');
+    for (const bit of bits) zw += bit === '0' ? '\u200B' : '\u200C';
+  }
+  const zwHits = dec.scanLocalCiphers('表层文字' + zw + '结束');
+  assert(zwHits.some((h) => h.text === '隐藏内容'), 'zero-width decode failed');
+
+  const r13 = dec.decodeManual('uryyb jbeyq');
+  assert(r13 && r13.text === 'hello world', 'rot13 manual decode failed');
+
+  console.log('js_core: OK (android/ios/userscript, v1+v2, plain pastes, all local decoders, pure-JS inflate)');
 }
 
 main().catch((e) => {

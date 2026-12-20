@@ -42,6 +42,7 @@ static const NSUInteger kMaxResponseBytes = 8 * 1024 * 1024;
     if (![cbId isKindOfClass:[NSString class]] || ![urlString isKindOfClass:[NSString class]]) return;
 
     NSArray<NSString *> *extraHosts = [body[@"extraHosts"] isKindOfClass:[NSArray class]] ? body[@"extraHosts"] : @[];
+    BOOL isPlain = [body[@"plain"] boolValue];
     NSURL *url = [NSURL URLWithString:urlString];
     if (![self isAllowedURL:url extraHosts:extraHosts]) {
         [self sendToWebView:message.webView cbId:cbId response:@{@"ok": @NO, @"error": @"不支持的链接域名"}];
@@ -51,8 +52,12 @@ static const NSUInteger kMaxResponseBytes = 8 * 1024 * 1024;
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:25.0];
-    [req setValue:@"JSONHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
-    [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    if (isPlain) {
+        [req setValue:@"text/plain,*/*" forHTTPHeaderField:@"Accept"];
+    } else {
+        [req setValue:@"JSONHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    }
     [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
                    @"AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         forHTTPHeaderField:@"User-Agent"];
@@ -98,7 +103,7 @@ static const NSUInteger kMaxResponseBytes = 8 * 1024 * 1024;
             }
             if ([text hasPrefix:@"\uFEFF"]) text = [text substringFromIndex:1];
             NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (![trimmed hasPrefix:@"{"]) {
+            if (!isPlain && ![trimmed hasPrefix:@"{"]) {
                 [strongSelf sendToWebView:wv cbId:cbId
                            response:@{@"ok": @NO, @"error": @"站点返回了非 PrivateBin 内容（可能正在维护或被拦截）"}];
                 return;
@@ -141,6 +146,10 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response
     if ([host isEqualToString:@"privatebin.net"]) return YES;
     if ([host isEqualToString:@"paste.mozilla.org"]) return YES;
     if ([host isEqualToString:@"bin.idrix.fr"]) return YES;
+    if ([host isEqualToString:@"rentry.co"] || [host isEqualToString:@"rentry.org"]) return YES;
+    if ([host isEqualToString:@"pastebin.com"]) return YES;
+    if ([host isEqualToString:@"dpaste.org"] || [host isEqualToString:@"dpaste.com"]) return YES;
+    if ([host isEqualToString:@"paste.rs"] || [host isEqualToString:@"paste.ee"]) return YES;
     for (id item in extraHosts) {
         if (![item isKindOfClass:[NSString class]]) continue;
         NSString *eh = [((NSString *)item) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;

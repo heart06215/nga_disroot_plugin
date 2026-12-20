@@ -67,11 +67,39 @@
     };
   })();
 
+  function plainPasteRawUrl(urlStr) {
+    try {
+      var u = new URL(urlStr);
+      var h = u.hostname.toLowerCase();
+      var p = u.pathname.replace(/\/+$/, '');
+      if (h === 'rentry.co' || h === 'rentry.org') {
+        return { url: 'https://' + h + (p.slice(-4) === '/raw' ? p : (p + '/raw')), format: 'markdown', host: h };
+      }
+      if (h === 'pastebin.com') {
+        return { url: 'https://pastebin.com' + (p.indexOf('/raw/') === 0 ? p : ('/raw' + p)), format: 'plaintext', host: h };
+      }
+      if (h === 'dpaste.org') {
+        return { url: 'https://dpaste.org' + (p.slice(-4) === '/raw' ? p : (p + '/raw')), format: 'plaintext', host: h };
+      }
+      if (h === 'dpaste.com') {
+        return { url: 'https://dpaste.com' + (p.slice(-4) === '.txt' ? p : (p + '.txt')), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.rs') {
+        return { url: 'https://paste.rs' + p, format: 'plaintext', host: h };
+      }
+      if (h === 'paste.ee') {
+        return { url: 'https://paste.ee' + (p.indexOf('/p/') === 0 ? ('/r/' + p.slice(3)) : p), format: 'plaintext', host: h };
+      }
+    } catch (e) {}
+    return null;
+  }
+
   var Platform = {
     request: function (cbId, url, pws, extraHosts) {
+      var plainInfo = plainPasteRawUrl(url);
       var isNote = PrivateBin.isNoteUrl(url);
-      var fetchUrl = isNote ? PrivateBin.noteApiUrl(url) : url;
-      pendingMeta[cbId] = { url: url, pws: pws || [], isNote: isNote };
+      var fetchUrl = plainInfo ? plainInfo.url : (isNote ? PrivateBin.noteApiUrl(url) : url);
+      pendingMeta[cbId] = { url: url, pws: pws || [], isNote: isNote, plainInfo: plainInfo };
       IOS_DB.get(url).then(function (cached) {
         if (cached && cached.ok) {
           delete pendingMeta[cbId];
@@ -80,7 +108,7 @@
         }
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[HANDLER]) {
           window.webkit.messageHandlers[HANDLER].postMessage({
-            cbId: cbId, url: fetchUrl, passwords: pws || [], extraHosts: extraHosts || []
+            cbId: cbId, url: fetchUrl, passwords: pws || [], extraHosts: extraHosts || [], plain: !!plainInfo
           });
           return;
         }
@@ -107,6 +135,14 @@
       }
       if (!meta || (msg && typeof msg.text === 'string') || !msg || !msg.ok || !msg.body) {
         return orig(cbId, msg);
+      }
+      if (meta.plainInfo) {
+        var payload = {
+          ok: true, plain: true, text: msg.body,
+          format: meta.plainInfo.format, domain: meta.plainInfo.host, chars: msg.body.length
+        };
+        IOS_DB.put(meta.url, payload);
+        return orig(cbId, payload);
       }
       var work = meta.isNote
         ? PrivateBin.decryptNote(msg.body, meta.url, meta.pws)

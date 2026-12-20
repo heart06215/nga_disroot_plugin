@@ -14,6 +14,8 @@
 // @match        *://g.nga.cn/thread.php*
 // @grant        GM_xmlhttpRequest
 // @connect      *
+// @updateURL    https://raw.githubusercontent.com/heart06215/nga_disroot_plugin/main/userscript/ngaext.user.js
+// @downloadURL  https://raw.githubusercontent.com/heart06215/nga_disroot_plugin/main/userscript/ngaext.user.js
 // @run-at       document-end
 // @license      GPL-3.0
 // ==/UserScript==
@@ -640,6 +642,372 @@
       aesCcmDecrypt: AesCcm.decrypt
     };
   })();
+  /* ---------- NGA 常见本地密文解码器（兽音 / 文言4字 / 核心价值观 / Base64 / 摩斯 / Hex / URL / 零宽 / ROT13） ---------- */
+  var LocalDecoders = (function () {
+    var CORE_WORDS = '富强民主文明和谐自由平等公正法治爱国敬业诚信友善';
+    var MORSE_MAP = {
+      '.-': 'A', '-...': 'B', '-.-.': 'C', '-..': 'D', '.': 'E', '..-.': 'F',
+      '--.': 'G', '....': 'H', '..': 'I', '.---': 'J', '-.-': 'K', '.-..': 'L',
+      '--': 'M', '-.': 'N', '---': 'O', '.--.': 'P', '--.-': 'Q', '.-.': 'R',
+      '...': 'S', '-': 'T', '..-': 'U', '...-': 'V', '.--': 'W', '-..-': 'X',
+      '-.--': 'Y', '--..': 'Z',
+      '-----': '0', '.----': '1', '..---': '2', '...--': '3', '....-': '4',
+      '.....': '5', '-....': '6', '--...': '7', '---..': '8', '----.': '9',
+      '.-.-.-': '.', '--..--': ',', '..--..': '?', '-..-.': '/', '.--.-.': '@',
+      '---...': ':', '-.-.-.': ';', '-...-': '=', '.-..-.': '"', '-.--.': '(',
+      '-.--.-': ')', '-....-': '-', '..--.-': '_'
+    };
+
+    function hasCjk(s) {
+      return /[\u4e00-\u9fff]/.test(s);
+    }
+
+    function isReadableText(s) {
+      if (!s || s.length < 2) return false;
+      var bad = 0, cjk = 0, printable = 0;
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i);
+        if (c === 0xFFFD || (c < 0x20 && c !== 0x09 && c !== 0x0A && c !== 0x0D)) {
+          bad++;
+        } else if (c >= 0x4E00 && c <= 0x9FFF) {
+          cjk++; printable++;
+        } else if ((c >= 0x20 && c <= 0x7E) || (c >= 0x3000 && c <= 0x303F) || (c >= 0xFF00 && c <= 0xFFEF)) {
+          printable++;
+        }
+      }
+      if (bad > 0) return false;
+      if (cjk >= 2) return true;
+      if (/https?:\/\/\S+\.\S+/i.test(s)) return true;
+      return printable / s.length >= 0.9 && /[A-Za-z]{3,}/.test(s);
+    }
+
+    function bytesToUtf8(bytes) {
+      try {
+        if (typeof TextDecoder !== 'undefined') {
+          return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        }
+      } catch (e) {
+        return null;
+      }
+      try {
+        var hex = '';
+        for (var i = 0; i < bytes.length; i++) {
+          hex += '%' + (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+        }
+        return decodeURIComponent(hex);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    /* ---------- 兽音译者 / 任意 4 字文言变体 ---------- */
+    function decodeRoarSegment(seg) {
+      var s = seg.replace(/\s+/g, '');
+      if (s.length < 12 || (s.length - 4) % 8 !== 0) return null;
+      // 标准格式：head = [d3, d1, d0], tail = [d2]
+      var d0 = s.charAt(2), d1 = s.charAt(1), d2 = s.charAt(s.length - 1), d3 = s.charAt(0);
+      if (d0 === d1 || d0 === d2 || d0 === d3 || d1 === d2 || d1 === d3 || d2 === d3) return null;
+      var map = {};
+      map[d0] = 0; map[d1] = 1; map[d2] = 2; map[d3] = 3;
+      var body = s.slice(3, s.length - 1);
+      var out = '';
+      var hexBuf = [];
+      for (var i = 0; i < body.length; i += 2) {
+        var a = map[body.charAt(i)], b = map[body.charAt(i + 1)];
+        if (a === undefined || b === undefined) return null;
+        var k = (a << 2) | b;
+        var pos = (i >>> 1) % 16;
+        var nib = (k - pos + 16) % 16;
+        hexBuf.push(nib);
+        if (hexBuf.length === 4) {
+          var code = (hexBuf[0] << 12) | (hexBuf[1] << 8) | (hexBuf[2] << 4) | hexBuf[3];
+          hexBuf = [];
+          if (code === 0) return null;
+          out += String.fromCharCode(code);
+        }
+      }
+      if (!out || !isReadableText(out)) return null;
+      var isDefaultBeast = (d0 === '嗷' && d1 === '呜' && d2 === '啊' && d3 === '~');
+      return {
+        label: isDefaultBeast ? '兽音译者解码' : ('4字变体解码（' + d0 + d1 + d2 + d3 + '）'),
+        text: out
+      };
+    }
+
+    function findRoar(text) {
+      var hits = [];
+      var cleaned = String(text || '');
+      // 先找完整 4 字符构成的连续段落（允许段内含空格/换行，如“~呜嗷...啊”）
+      var lines = cleaned.split(/[\r\n]+/);
+      for (var li = 0; li < lines.length; li++) {
+        var line = lines[li].trim();
+        var whole = decodeRoarSegment(line);
+        if (whole) { hits.push(whole); continue; }
+        // 在一行内滑动查找纯 4 不同字符连续区间（长度 >= 12）
+        var i = 0;
+        while (i + 12 <= line.length) {
+          var set = {}, uniq = 0, j = i;
+          while (j < line.length) {
+            var ch = line.charAt(j);
+            if (/\s/.test(ch)) { j++; continue; }
+            if (set[ch] === undefined) {
+              if (uniq === 4) break;
+              set[ch] = true; uniq++;
+            }
+            j++;
+          }
+          if (uniq === 4 && j - i >= 12) {
+            var cand = line.slice(i, j).replace(/\s+/g, '');
+            // 对齐到 (len - 4) % 8 === 0
+            var rem = (cand.length - 4) % 8;
+            if (rem !== 0 && cand.length - rem >= 12) cand = cand.slice(0, cand.length - rem);
+            var dec = decodeRoarSegment(cand);
+            if (dec) {
+              hits.push(dec);
+              i = j;
+              continue;
+            }
+          }
+          i++;
+        }
+      }
+      return hits;
+    }
+
+    /* ---------- 社会主义核心价值观编码 ---------- */
+    function decodeCoreValues(text) {
+      var duo = [];
+      for (var i = 0; i + 1 < text.length; i++) {
+        var pair = text.slice(i, i + 2);
+        var idx = CORE_WORDS.indexOf(pair);
+        if (idx >= 0 && idx % 2 === 0) {
+          duo.push(idx >>> 1);
+          i++;
+        }
+      }
+      if (duo.length < 4) return null;
+
+      // 模式 A: sym233/core-values-encoder 12 词变长编码
+      var hexA = '';
+      for (var a = 0; a < duo.length; a++) {
+        var v = duo[a];
+        if (v < 10) {
+          hexA += v.toString(10);
+        } else if (v === 10 && a + 1 < duo.length) {
+          hexA += (duo[++a] + 10).toString(16);
+        } else if (v === 11 && a + 1 < duo.length) {
+          hexA += (duo[++a] + 6).toString(16);
+        }
+      }
+      if (hexA.length >= 4 && hexA.length % 2 === 0) {
+        var bytesA = new Uint8Array(hexA.length / 2);
+        for (var ba = 0; ba < bytesA.length; ba++) {
+          bytesA[ba] = parseInt(hexA.slice(ba * 2, ba * 2 + 2), 16);
+        }
+        var resA = bytesToUtf8(bytesA);
+        if (resA && isReadableText(resA)) return { label: '核心价值观解码', text: resA };
+      }
+
+      // 模式 B: 单字 24 进制双字字节编码
+      var chars = [];
+      for (var k = 0; k < text.length; k++) {
+        if (CORE_WORDS.indexOf(text.charAt(k)) >= 0) chars.push(text.charAt(k));
+      }
+      if (chars.length >= 8 && chars.length % 2 === 0) {
+        var bytesB = new Uint8Array(chars.length / 2);
+        var okB = true;
+        for (var bb = 0; bb < bytesB.length; bb++) {
+          var val = CORE_WORDS.indexOf(chars[bb * 2]) * 24 + CORE_WORDS.indexOf(chars[bb * 2 + 1]);
+          if (val < 0 || val > 255) { okB = false; break; }
+          bytesB[bb] = val;
+        }
+        if (okB) {
+          var resB = bytesToUtf8(bytesB);
+          if (resB && isReadableText(resB)) return { label: '核心价值观解码', text: resB };
+        }
+      }
+      return null;
+    }
+
+    /* ---------- Base64 解码（高置信度防误报） ---------- */
+    function decodeBase64Str(b64) {
+      try {
+        var clean = b64.replace(/[\r\n\s]/g, '');
+        if (clean.length < 16 || clean.length % 4 === 1) return null;
+        while (clean.length % 4) clean += '=';
+        var bin = atob(clean);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        var txt = bytesToUtf8(bytes);
+        if (!txt || !isReadableText(txt)) return null;
+        // 避免误解普通纯英文长词：必须含中文、URL 或空格/常见标点
+        if (!hasCjk(txt) && !/https?:\/\//i.test(txt) && txt.indexOf(' ') < 0) return null;
+        return txt;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function findBase64(text) {
+      var hits = [];
+      var re = /(?:^|[\s:："'（「【\[])([A-Za-z0-9+/]{16,}={0,2})(?=$|[\s,，。；、"'」】\]])/g;
+      var m;
+      while ((m = re.exec(text)) !== null) {
+        var cand = m[1];
+        // 排除看起来像 URL fragment 密钥或纯十六进制
+        if (/^[0-9a-fA-F]+$/.test(cand)) continue;
+        var prev = text.slice(Math.max(0, m.index - 4), m.index + 1);
+        if (prev.indexOf('#') >= 0) continue;
+        var txt = decodeBase64Str(cand);
+        if (txt) hits.push({ label: 'Base64 解码', text: txt });
+        if (hits.length >= 6) break;
+      }
+      return hits;
+    }
+
+    /* ---------- 摩斯电码 ---------- */
+    function decodeMorse(text) {
+      var norm = text.replace(/[·。]/g, '.').replace(/[—–−－]/g, '-');
+      var re = /(?:[.\-]{1,6}(?:[\s/]+|$)){4,}/g;
+      var hits = [], m;
+      while ((m = re.exec(norm)) !== null) {
+        var raw = m[0].trim();
+        if (raw.length < 10) continue;
+        var words = raw.split(/\s*\/\s*|\s{3,}/);
+        var outWords = [], okCount = 0;
+        for (var w = 0; w < words.length; w++) {
+          var tokens = words[w].trim().split(/\s+/);
+          var wStr = '';
+          for (var t = 0; t < tokens.length; t++) {
+            var ch = MORSE_MAP[tokens[t]];
+            if (ch) { wStr += ch; okCount++; }
+          }
+          if (wStr) outWords.push(wStr);
+        }
+        var decoded = outWords.join(' ');
+        if (okCount >= 4 && decoded.length >= 3) {
+          hits.push({ label: '摩斯电码解码', text: decoded });
+        }
+        if (hits.length >= 4) break;
+      }
+      return hits;
+    }
+
+    /* ---------- URL 编码 (%E4%B8%AD...) ---------- */
+    function findUrlEncoded(text) {
+      var hits = [];
+      var re = /(?:%[0-9A-Fa-f]{2}|[A-Za-z0-9_.~-]){8,}/g;
+      var m;
+      while ((m = re.exec(text)) !== null) {
+        var count = (m[0].match(/%[0-9A-Fa-f]{2}/g) || []).length;
+        if (count < 4) continue;
+        try {
+          var dec = decodeURIComponent(m[0]);
+          if (dec && dec !== m[0] && isReadableText(dec)) {
+            hits.push({ label: 'URL 编码解码', text: dec });
+          }
+        } catch (e) {}
+        if (hits.length >= 4) break;
+      }
+      return hits;
+    }
+
+    /* ---------- UTF-8 十六进制 Hex ---------- */
+    function findHexEncoded(text) {
+      var hits = [];
+      var re = /(?:^|[\s:：])((?:[0-9A-Fa-f]{2}\s*){8,})(?=$|[\s,，。])/g;
+      var m;
+      while ((m = re.exec(text)) !== null) {
+        var hex = m[1].replace(/\s+/g, '');
+        if (hex.length < 16 || hex.length % 2 !== 0) continue;
+        // 跳过 16 位纯 hex（PrivateBin ID 特征）
+        if (hex.length === 16) continue;
+        var bytes = new Uint8Array(hex.length / 2);
+        for (var i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+        var dec = bytesToUtf8(bytes);
+        if (dec && isReadableText(dec) && (hasCjk(dec) || /https?:\/\//i.test(dec))) {
+          hits.push({ label: 'Hex 十六进制解码', text: dec });
+        }
+        if (hits.length >= 4) break;
+      }
+      return hits;
+    }
+
+    /* ---------- 零宽字符隐写 ---------- */
+    function findZeroWidth(text) {
+      var bits = '';
+      for (var i = 0; i < text.length; i++) {
+        var c = text.charCodeAt(i);
+        if (c === 0x200B) bits += '0';
+        else if (c === 0x200C) bits += '1';
+      }
+      if (bits.length < 16) return [];
+      var byteCount = Math.floor(bits.length / 8);
+      var bytes = new Uint8Array(byteCount);
+      for (var b = 0; b < byteCount; b++) {
+        bytes[b] = parseInt(bits.slice(b * 8, b * 8 + 8), 2);
+      }
+      var dec = bytesToUtf8(bytes);
+      if (dec && isReadableText(dec)) {
+        return [{ label: '零宽字符隐写解码', text: dec }];
+      }
+      return [];
+    }
+
+    function rot13(s) {
+      return s.replace(/[A-Za-z]/g, function (ch) {
+        var base = ch <= 'Z' ? 65 : 97;
+        return String.fromCharCode(((ch.charCodeAt(0) - base + 13) % 26) + base);
+      });
+    }
+
+    function scanLocalCiphers(text) {
+      if (!text || text.length < 8) return [];
+      var results = [], seen = {};
+      function addAll(arr) {
+        for (var i = 0; i < arr.length; i++) {
+          var item = arr[i];
+          if (!item || !item.text) continue;
+          var k = item.label + '\n' + item.text;
+          if (!seen[k]) { seen[k] = true; results.push(item); }
+        }
+      }
+      var cv = decodeCoreValues(text);
+      if (cv) addAll([cv]);
+      addAll(findRoar(text));
+      addAll(findZeroWidth(text));
+      addAll(findUrlEncoded(text));
+      addAll(decodeMorse(text));
+      addAll(findHexEncoded(text));
+      addAll(findBase64(text));
+      return results;
+    }
+
+    function decodeManual(raw) {
+      var text = String(raw || '').trim();
+      if (!text) return null;
+      var auto = scanLocalCiphers(text);
+      if (auto.length > 0) return auto[0];
+      var b64 = decodeBase64Str(text);
+      if (b64) return { label: 'Base64 解码', text: b64 };
+      var r = decodeRoarSegment(text);
+      if (r) return r;
+      if (/^[ -~]+$/.test(text) && /[A-Za-z]{4,}/.test(text)) {
+        return { label: 'ROT13 解码', text: rot13(text) };
+      }
+      return null;
+    }
+
+    return {
+      scanLocalCiphers: scanLocalCiphers,
+      decodeManual: decodeManual,
+      decodeRoarSegment: decodeRoarSegment,
+      decodeCoreValues: decodeCoreValues,
+      decodeMorse: decodeMorse,
+      decodeBase64Str: decodeBase64Str,
+      rot13: rot13
+    };
+  })();
 
   var MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
   var inflightMap = {};
@@ -710,13 +1078,44 @@
     };
   })();
 
+  function plainPasteRawUrl(urlStr) {
+    try {
+      var u = new URL(urlStr);
+      var h = u.hostname.toLowerCase();
+      var p = u.pathname.replace(/\/+$/, '');
+      if (h === 'rentry.co' || h === 'rentry.org') {
+        return { url: 'https://' + h + (p.slice(-4) === '/raw' ? p : (p + '/raw')), format: 'markdown', host: h };
+      }
+      if (h === 'pastebin.com') {
+        if (p.indexOf('/raw/') === 0) return { url: 'https://pastebin.com' + p, format: 'plaintext', host: h };
+        return { url: 'https://pastebin.com/raw' + p, format: 'plaintext', host: h };
+      }
+      if (h === 'dpaste.org') {
+        return { url: 'https://dpaste.org' + (p.slice(-4) === '/raw' ? p : (p + '/raw')), format: 'plaintext', host: h };
+      }
+      if (h === 'dpaste.com') {
+        return { url: 'https://dpaste.com' + (p.slice(-4) === '.txt' ? p : (p + '.txt')), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.rs') {
+        return { url: 'https://paste.rs' + p, format: 'plaintext', host: h };
+      }
+      if (h === 'paste.ee') {
+        if (p.indexOf('/p/') === 0) return { url: 'https://paste.ee/r/' + p.slice(3), format: 'plaintext', host: h };
+        return { url: 'https://paste.ee' + p, format: 'plaintext', host: h };
+      }
+    } catch (e) {}
+    return null;
+  }
+
   function isAllowedUrl(urlStr, extraHosts) {
     try {
       var u = new URL(urlStr);
       if (u.protocol !== 'https:') return false;
       var host = u.hostname.toLowerCase();
       if (host === 'paste.to' || host === 'notes.henr.ee' || host === 'disroot.org' || host.slice(-12) === '.disroot.org' ||
-          host === 'privatebin.net' || host === 'paste.mozilla.org' || host === 'bin.idrix.fr') {
+          host === 'privatebin.net' || host === 'paste.mozilla.org' || host === 'bin.idrix.fr' ||
+          host === 'rentry.co' || host === 'rentry.org' || host === 'pastebin.com' ||
+          host === 'dpaste.org' || host === 'dpaste.com' || host === 'paste.rs' || host === 'paste.ee') {
         return true;
       }
       if (Array.isArray(extraHosts)) {
@@ -728,21 +1127,21 @@
     } catch (e) { return false; }
   }
 
-  function gmFetchText(url, extraHosts) {
+  function gmFetchText(url, extraHosts, expectJson) {
     return new Promise(function (resolve, reject) {
       var reqUrl = url.split('#')[0];
       if (!isAllowedUrl(reqUrl, extraHosts)) {
         return reject(new Error('不支持的链接域名'));
       }
+      var headers = expectJson
+        ? { 'X-Requested-With': 'JSONHttpRequest', 'Accept': 'application/json' }
+        : { 'Accept': 'text/plain,*/*' };
       if (typeof GM_xmlhttpRequest === 'function') {
         GM_xmlhttpRequest({
           method: 'GET',
           url: reqUrl,
           timeout: 25000,
-          headers: {
-            'X-Requested-With': 'JSONHttpRequest',
-            'Accept': 'application/json'
-          },
+          headers: headers,
           onload: function (res) {
             if (res.finalUrl && !isAllowedUrl(res.finalUrl, extraHosts)) {
               return reject(new Error('重定向目标不在信任域名白名单内'));
@@ -752,7 +1151,7 @@
             var body = String(res.responseText || '');
             if (body.length > MAX_RESPONSE_BYTES) return reject(new Error('响应体超过大小上限'));
             body = body.replace(/^\uFEFF/, '');
-            if (body.trim().charAt(0) !== '{') {
+            if (expectJson && body.trim().charAt(0) !== '{') {
               return reject(new Error('站点返回了非 PrivateBin 内容（可能正在维护或被拦截）'));
             }
             resolve(body);
@@ -761,9 +1160,7 @@
           ontimeout: function () { reject(new Error('请求超时')); }
         });
       } else if (typeof fetch === 'function') {
-        fetch(reqUrl, {
-          headers: { 'X-Requested-With': 'JSONHttpRequest', 'Accept': 'application/json' }
-        }).then(function (r) {
+        fetch(reqUrl, { headers: headers }).then(function (r) {
           if (r.url && !isAllowedUrl(r.url, extraHosts)) throw new Error('重定向目标不在信任域名白名单内');
           if (r.status === 404 || r.status === 410) throw new Error('外链已失效（内容不存在或已被删除）');
           if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -771,7 +1168,7 @@
         }).then(function (body) {
           if (body.length > MAX_RESPONSE_BYTES) throw new Error('响应体超过大小上限');
           body = body.replace(/^\uFEFF/, '');
-          if (body.trim().charAt(0) !== '{') throw new Error('站点返回了非 PrivateBin 内容');
+          if (expectJson && body.trim().charAt(0) !== '{') throw new Error('站点返回了非 PrivateBin 内容');
           resolve(body);
         }, reject);
       } else {
@@ -788,11 +1185,15 @@
           return;
         }
         var key = url + '\n' + JSON.stringify(pws || []);
+        var plainInfo = plainPasteRawUrl(url);
         var isNote = PrivateBin.isNoteUrl(url);
-        var fetchUrl = isNote ? PrivateBin.noteApiUrl(url) : url;
+        var fetchUrl = plainInfo ? plainInfo.url : (isNote ? PrivateBin.noteApiUrl(url) : url);
         if (!inflightMap[key]) {
-          inflightMap[key] = gmFetchText(fetchUrl, extraHosts).then(function (jsonText) {
-            return isNote ? PrivateBin.decryptNote(jsonText, url, pws) : PrivateBin.decrypt(jsonText, url, pws);
+          inflightMap[key] = gmFetchText(fetchUrl, extraHosts, !plainInfo).then(function (rawText) {
+            if (plainInfo) {
+              return { ok: true, plain: true, text: rawText, format: plainInfo.format, domain: plainInfo.host, chars: rawText.length };
+            }
+            return isNote ? PrivateBin.decryptNote(rawText, url, pws) : PrivateBin.decrypt(rawText, url, pws);
           }).then(function (payload) {
             if (payload && payload.ok) USER_DB.put(url, payload);
             return payload;
@@ -828,6 +1229,7 @@
   var PREVIEW_KEY = 'ngaext.preview';
   var SHOW_FULL_KEY = 'ngaext.showFull';
   var MD_KEY = 'ngaext.markdown';
+  var LOCAL_DEC_KEY = 'ngaext.localDecode';
   var FONT_KEY = 'ngaext.fontsize';
   var HOSTS_KEY = 'ngaext.extraHosts';
   var LAST_THREAD_KEY = 'ngaext.lastThreadKey';
@@ -950,6 +1352,7 @@
   }
   function showFull() { return lsGet(SHOW_FULL_KEY, '0') === '1'; }
   function useMarkdown() { return lsGet(MD_KEY, '1') !== '0'; }
+  function useLocalDecode() { return lsGet(LOCAL_DEC_KEY, '1') !== '0'; }
   function fontSize() {
     var v = parseInt(lsGet(FONT_KEY, '15'), 10);
     return (v === 14 || v === 15 || v === 17) ? v : 15;
@@ -1075,6 +1478,24 @@
     return false;
   }
 
+  function findPlainPasteLinks(norm) {
+    var out = [], seen = {};
+    var re = /(?:https?:\/\/)?(rentry\.co|rentry\.org|pastebin\.com|dpaste\.org|dpaste\.com|paste\.rs|paste\.ee)\/((?:raw\/|p\/|r\/)?[A-Za-z0-9_-]{3,40})(?:\/raw)?/gi;
+    var m;
+    while ((m = re.exec(norm)) !== null) {
+      var host = m[1].toLowerCase();
+      var path = stripTrailingDate(m[2], 3);
+      if (/^(api|login|signup|register|archive|about|faq|tools|doc|docs|privacy|terms|settings|messages)$/i.test(path)) continue;
+      var url = 'https://' + host + '/' + path;
+      if ((host === 'rentry.co' || host === 'rentry.org') && /\/raw$/i.test(m[0])) url += '/raw';
+      if (!seen[url]) {
+        seen[url] = true;
+        out.push({ url: url, pos: m.index, plain: true });
+      }
+    }
+    return out;
+  }
+
   function findLinksDetailed(text) {
     var hosts = allHosts();
     // 兼容社区防爬/防自动转链接：URL 中间插入“删”字或零宽字符
@@ -1082,7 +1503,6 @@
     // 去掉中文/非 ASCII 后兜底，兼容 “?密ID#码-KEY” 这类任意插字
     var loose = norm.replace(/[^\x00-\x7F]/g, '');
     var compact = norm.replace(/[^A-Za-z0-9?#]/g, '');
-    if (!hasAnyHostHint(compact, hosts)) return [];
 
     var byId = {}, hostById = {}, posById = {}, pwById = {}, order = [];
 
@@ -1104,47 +1524,47 @@
       if (tailPw && !pwById[id]) pwById[id] = tailPw;
     }
 
-    // 1) 保留 Base64 符号(+/=_-)的链接（兼容 PrivateBin v1 和常规链接）
-    // PrivateBin 阅后即焚链接的密钥前缀为 "#-"，Base58 情况下剥离前缀
-    var v1Re = /\?([0-9a-fA-F]{8,32})#(-?)([A-Za-z0-9+/=_-]{16,96})/g;
-    function scanV1(source) {
-      var m;
-      v1Re.lastIndex = 0;
-      while ((m = v1Re.exec(source)) !== null) {
-        var id1 = m[1].toLowerCase();
-        var before1 = source.slice(Math.max(0, m.index - 80), m.index);
-        var host1 = detectHost(before1, hosts);
-        if (!host1) continue;
-        var prefix1 = m[2];
-        var rawKey1 = stripTrailingDate(m[3], 16);
-        var key1 = rawKey1;
-        var tail1 = '';
-        if (isBase58Text(rawKey1)) {
-          var sp1 = splitBase58Key(rawKey1);
-          key1 = sp1.key;
-          tail1 = sp1.tail;
-        } else if (prefix1 === '-') {
-          key1 = '-' + rawKey1;
+    if (hasAnyHostHint(compact, hosts)) {
+      // 1) 保留 Base64 符号(+/=_-)的链接（兼容 PrivateBin v1 和常规链接）
+      var v1Re = /\?([0-9a-fA-F]{8,32})#(-?)([A-Za-z0-9+/=_-]{16,96})/g;
+      function scanV1(source) {
+        var m;
+        v1Re.lastIndex = 0;
+        while ((m = v1Re.exec(source)) !== null) {
+          var id1 = m[1].toLowerCase();
+          var before1 = source.slice(Math.max(0, m.index - 80), m.index);
+          var host1 = detectHost(before1, hosts);
+          if (!host1) continue;
+          var prefix1 = m[2];
+          var rawKey1 = stripTrailingDate(m[3], 16);
+          var key1 = rawKey1;
+          var tail1 = '';
+          if (isBase58Text(rawKey1)) {
+            var sp1 = splitBase58Key(rawKey1);
+            key1 = sp1.key;
+            tail1 = sp1.tail;
+          } else if (prefix1 === '-') {
+            key1 = '-' + rawKey1;
+          }
+          putLink(id1, key1, host1, m.index, tail1 ? cleanGluedPassword(tail1) : '');
         }
-        putLink(id1, key1, host1, m.index, tail1 ? cleanGluedPassword(tail1) : '');
       }
-    }
-    scanV1(norm);
-    if (loose !== norm) scanV1(loose);
+      scanV1(norm);
+      if (loose !== norm) scanV1(loose);
 
-    // 2) 混淆/空格/插字/全角字符容错匹配（v2 Base58 指纹）
-    var v2Re = /\?([0-9a-fA-F]{8,32})#([1-9A-HJ-NP-Za-km-z]{16,80})/g;
-    var m2;
-    while ((m2 = v2Re.exec(compact)) !== null) {
-      var id2 = m2[1].toLowerCase();
-      var before2 = compact.slice(Math.max(0, m2.index - 64), m2.index);
-      var host2 = detectHost(before2, hosts);
-      if (!host2) continue;
-      var sp2 = splitBase58Key(m2[2]);
-      var tail2 = sp2.tail ? cleanGluedPassword(sp2.tail) : '';
-      // compact 会跨中文/空格把后续 ASCII 拼到密钥尾部；只有纯数字紧贴密码才可信
-      if (tail2 && !/^\d{2,12}$/.test(sp2.tail)) tail2 = '';
-      putLink(id2, sp2.key, host2, m2.index, tail2);
+      // 2) 混淆/空格/插字/全角字符容错匹配（v2 Base58 指纹）
+      var v2Re = /\?([0-9a-fA-F]{8,32})#([1-9A-HJ-NP-Za-km-z]{16,80})/g;
+      var m2;
+      while ((m2 = v2Re.exec(compact)) !== null) {
+        var id2 = m2[1].toLowerCase();
+        var before2 = compact.slice(Math.max(0, m2.index - 64), m2.index);
+        var host2 = detectHost(before2, hosts);
+        if (!host2) continue;
+        var sp2 = splitBase58Key(m2[2]);
+        var tail2 = sp2.tail ? cleanGluedPassword(sp2.tail) : '';
+        if (tail2 && !/^\d{2,12}$/.test(sp2.tail)) tail2 = '';
+        putLink(id2, sp2.key, host2, m2.index, tail2);
+      }
     }
 
     var out = [];
@@ -1157,7 +1577,7 @@
       });
     }
 
-    // 3) notes.henr.ee 新外链：允许自定义 slug / 不同长度，日期粘连自动剥离
+    // 3) notes.henr.ee 新外链
     var noteRe = /notes\.henr\.ee\/([A-Za-z0-9_-]{3,80})/gi;
     var seenNotes = {};
     var nm;
@@ -1168,6 +1588,12 @@
       if (seenNotes[noteId]) continue;
       seenNotes[noteId] = true;
       out.push({ url: 'https://notes.henr.ee/' + noteId, pos: nm.index });
+    }
+
+    // 4) 常见纯文本粘贴板外链（rentry / pastebin / dpaste / paste.rs / paste.ee）
+    var plainLinks = findPlainPasteLinks(norm);
+    for (var pl = 0; pl < plainLinks.length && out.length < MAX_LINKS_PER_BLOCK; pl++) {
+      out.push(plainLinks[pl]);
     }
     return out;
   }
@@ -1430,6 +1856,14 @@
       'background:#FFFDF8 !important;border:1px solid #D8BE84 !important;border-radius:7px !important;',
       'color:#8A6A22 !important;font-size:13px !important;font-weight:600;letter-spacing:.3px;',
       'cursor:pointer;text-align:center;font-family:inherit !important;}',
+      '.ngaext-nav{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px 0;}',
+      '.ngaext-nav button{padding:4px 9px;border:1px solid #D8BE84;border-radius:6px;background:#FFFDF8;',
+      'color:#8A6A22;font-size:12px;cursor:pointer;font-family:inherit !important;}',
+      '.ngaext-toc{max-height:180px;overflow:auto;border:1px solid rgba(200,164,77,.4);border-radius:8px;padding:6px;margin:6px 0;}',
+      '.ngaext-toc-item{display:block;width:100%;text-align:left;padding:6px 8px;border:0;border-bottom:1px dashed rgba(200,164,77,.28);',
+      'background:transparent;color:#33291C;font-size:12px;cursor:pointer;word-break:break-word;}',
+      '.ngaext-toc-item:last-child{border-bottom:0;}',
+      '.ngaext-manual-out{margin-top:6px;padding:8px;border-radius:6px;background:rgba(200,164,77,.1);font-size:12px;white-space:pre-wrap;word-break:break-word;}',
       '.ngaext-foot{margin-top:10px;padding-top:6px;border-top:1px dashed rgba(200,164,77,.40);',
       'font-size:12px !important;color:#8B7857 !important;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}',
       '.ngaext-tag{color:#A98530 !important;font-weight:600;}',
@@ -1494,7 +1928,8 @@
       'html.ngaext-night .ngaext-err{color:#E08A7A !important;}',
       'html.ngaext-night .ngaext-load{color:#A8987A !important;}',
       'html.ngaext-night .ngaext-settings,html.ngaext-night .ngaext-set-btn,html.ngaext-night .ngaext-pwbox button,',
-      'html.ngaext-night .ngaext-notice button,html.ngaext-night .ngaext-host-chip{background:#2A241C !important;border-color:#6B5730 !important;color:#D8B45F !important;}',
+      'html.ngaext-night .ngaext-notice button,html.ngaext-night .ngaext-host-chip,html.ngaext-night .ngaext-nav button{background:#2A241C !important;border-color:#6B5730 !important;color:#D8B45F !important;}',
+      'html.ngaext-night .ngaext-toc-item{color:#E9DFCB;}',
       'html.ngaext-night .ngaext-notice{background:#2A241C;border-color:#6B5730;color:#E9DFCB;}',
       'html.ngaext-night .ngaext-pwbox input,html.ngaext-night .ngaext-host-in{background:#2A241C;border-color:#6B5730;color:#E9DFCB;}',
       'html.ngaext-night .ngaext-settings-box{background:#1C1813;border-color:#6B5730;color:#E9DFCB;}',
@@ -1786,6 +2221,62 @@
     } catch (e) {}
   }
 
+  function collectDecryptedMetas() {
+    var cards = document.querySelectorAll('.ngaext-card');
+    var out = [];
+    for (var i = 0; i < cards.length; i++) {
+      var m = cards[i].__ngaextMeta;
+      if (m && m.text) out.push({ card: cards[i], meta: m });
+    }
+    return out;
+  }
+
+  function buildCombinedText(items) {
+    var parts = [];
+    var title = (document.title || 'NGA_转译合集').trim();
+    parts.push('《' + title + '》\n共 ' + items.length + ' 段转译内容\n' + '================================');
+    for (var i = 0; i < items.length; i++) {
+      var m = items[i].meta;
+      parts.push('\n\n【第 ' + (i + 1) + ' 段 · ' + (m.domain || m.label || '外链') + ' · ' + m.text.length + ' 字】\n' + m.text);
+    }
+    return parts.join('\n');
+  }
+
+  function exportCombinedTxt(items, statusEl) {
+    var text = buildCombinedText(items);
+    var fname = ((document.title || 'nga_export').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) || 'nga_export') + '.txt';
+    try {
+      if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+        var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 2000);
+        if (statusEl) statusEl.textContent = '已导出 ' + fname + '（共 ' + items.length + ' 段）。';
+        return;
+      }
+    } catch (e) {}
+    copyText(text, statusEl || { textContent: '' });
+    if (statusEl) statusEl.textContent = '当前环境不支持直接下载，已复制全部 ' + items.length + ' 段汇总到剪贴板。';
+  }
+
+  function scrollToNextCard(currentCard) {
+    var cards = document.querySelectorAll('.ngaext-card');
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i] === currentCard && i + 1 < cards.length) {
+        var next = cards[i + 1];
+        if (next.scrollIntoView) next.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
+    if (currentCard && currentCard.scrollIntoView) {
+      currentCard.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }
+
   function openSettings() {
     try {
       var old = document.getElementById('ngaext-settings-panel');
@@ -1800,9 +2291,19 @@
         '<div class="ngaext-settings-highlight">' +
         '<div><b>直接显示全文</b><div class="ngaext-settings-sub">开启后卡片不再折叠，正文直接展示完整内容</div></div>' +
         '<button class="ngaext-set-btn ngaext-full-toggle" data-full type="button"></button></div>' +
-        '<div style="font-size:12px;color:#8B7857;">GitHub 仓库</div>' +
+        '<div style="font-size:12px;color:#8B7857;">本页转译目录与导出</div>' +
+        '<div class="ngaext-toc"></div>' +
+        '<div class="ngaext-settings-row">' +
+        '<button class="ngaext-set-btn" data-copy-all type="button">复制全部汇总</button>' +
+        '<button class="ngaext-set-btn" data-export-txt type="button">导出合并 TXT</button></div>' +
+        '<div style="font-size:12px;color:#8B7857;margin-top:8px;">手动密文解码（兽音/4字文言/核心价值观/Base64/摩斯/ROT13）</div>' +
+        '<div class="ngaext-settings-row">' +
+        '<input class="ngaext-host-in ngaext-manual-in" type="text" placeholder="粘贴密文后点解码" />' +
+        '<button class="ngaext-set-btn" data-manual-dec type="button">解码</button></div>' +
+        '<div class="ngaext-manual-out" style="display:none;"></div>' +
+        '<div style="font-size:12px;color:#8B7857;margin-top:8px;">GitHub 仓库</div>' +
         '<a class="ngaext-set-link" href="' + REPO_URL + '" target="_blank" rel="noopener">' + REPO_URL + '</a>' +
-        '<div style="font-size:12px;color:#8B7857;">内置站点：disroot.org / paste.to / notes.henr.ee / privatebin.net / paste.mozilla.org / bin.idrix.fr</div>' +
+        '<div style="font-size:12px;color:#8B7857;">内置站点：disroot / paste.to / notes.henr.ee / privatebin / rentry / pastebin / dpaste / paste.rs / paste.ee</div>' +
         '<div class="ngaext-settings-row"><span>解密缓存</span><span class="ngaext-cache-stat" style="font-size:12px;color:#8B7857;">读取中…</span></div>' +
         '<div class="ngaext-settings-row"><span>夜色模式</span>' +
         '<button class="ngaext-set-btn" data-theme="light" type="button">浅色</button>' +
@@ -1817,10 +2318,12 @@
         '<button class="ngaext-set-btn" data-fs="15" type="button">中 15</button>' +
         '<button class="ngaext-set-btn" data-fs="17" type="button">大 17</button></div>' +
         '<div class="ngaext-settings-row"><span>Markdown 渲染</span>' +
-        '<button class="ngaext-set-btn" data-md type="button"></button></div>' +
+        '<button class="ngaext-set-btn" data-md type="button"></button>' +
+        '<span>特殊密文解码</span>' +
+        '<button class="ngaext-set-btn" data-ldec type="button"></button></div>' +
         '<div style="font-size:12px;color:#8B7857;margin-top:8px;">自定义信任域名（PrivateBin 实例）</div>' +
         '<div class="ngaext-settings-row">' +
-        '<input class="ngaext-host-in" type="text" placeholder="如 bin.example.com" />' +
+        '<input class="ngaext-host-in ngaext-add-host-in" type="text" placeholder="如 bin.example.com" />' +
         '<button class="ngaext-set-btn" data-add-host type="button">添加</button></div>' +
         '<div class="ngaext-settings-row ngaext-host-list"></div>' +
         '<div class="ngaext-settings-row">' +
@@ -1833,6 +2336,54 @@
 
       var status = panel.querySelector('.ngaext-settings-status');
       var cacheStat = panel.querySelector('.ngaext-cache-stat');
+      var tocItems = collectDecryptedMetas();
+      var tocEl = panel.querySelector('.ngaext-toc');
+      if (tocItems.length === 0) {
+        tocEl.textContent = '本页暂无已转译内容';
+        tocEl.style.fontSize = '12px';
+        tocEl.style.color = '#8B7857';
+      } else {
+        for (var ti = 0; ti < tocItems.length; ti++) {
+          (function (item, idx) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ngaext-toc-item';
+            var snippet = item.meta.text.replace(/\s+/g, ' ').slice(0, 36);
+            btn.textContent = (idx + 1) + '. [' + (item.meta.domain || item.meta.label || '外链') + ' · ' + item.meta.text.length + '字] ' + snippet;
+            btn.addEventListener('click', function () {
+              if (panel.parentNode) panel.parentNode.removeChild(panel);
+              if (item.card && item.card.scrollIntoView) {
+                item.card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            });
+            tocEl.appendChild(btn);
+          })(tocItems[ti], ti);
+        }
+      }
+      panel.querySelector('[data-copy-all]').addEventListener('click', function () {
+        if (!tocItems.length) { status.textContent = '本页暂无可汇总内容。'; return; }
+        copyText(buildCombinedText(tocItems), status);
+        status.textContent = '已复制本页全部 ' + tocItems.length + ' 段转译汇总。';
+      });
+      panel.querySelector('[data-export-txt]').addEventListener('click', function () {
+        if (!tocItems.length) { status.textContent = '本页暂无可导出内容。'; return; }
+        exportCombinedTxt(tocItems, status);
+      });
+
+      var manualIn = panel.querySelector('.ngaext-manual-in');
+      var manualOut = panel.querySelector('.ngaext-manual-out');
+      panel.querySelector('[data-manual-dec]').addEventListener('click', function () {
+        var raw = (manualIn.value || '').trim();
+        if (!raw) { manualOut.style.display = 'none'; return; }
+        var res = (typeof LocalDecoders !== 'undefined' && LocalDecoders.decodeManual)
+          ? LocalDecoders.decodeManual(raw) : null;
+        manualOut.style.display = 'block';
+        if (res && res.text) {
+          manualOut.textContent = '【' + res.label + '】\n' + res.text;
+        } else {
+          manualOut.textContent = '未能识别该密文格式，请确认内容完整。';
+        }
+      });
       function fmtBytes(n) {
         if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
         if (n >= 1024) return Math.round(n / 1024) + ' KB';
@@ -1937,8 +2488,21 @@
         status.textContent = 'Markdown 渲染已' + (next ? '开启' : '关闭') + '（新解析或展开卡片生效）。';
       });
 
+      var ldecBtn = panel.querySelector('[data-ldec]');
+      function paintLdec() {
+        ldecBtn.textContent = useLocalDecode() ? '已开启' : '已关闭';
+        ldecBtn.classList.toggle('on', useLocalDecode());
+      }
+      paintLdec();
+      ldecBtn.addEventListener('click', function () {
+        var next = !useLocalDecode();
+        lsSet(LOCAL_DEC_KEY, next ? '1' : '0');
+        paintLdec();
+        status.textContent = '特殊密文自动解码已' + (next ? '开启' : '关闭') + '（刷新页面生效）。';
+      });
+
       var hostListEl = panel.querySelector('.ngaext-host-list');
-      var hostInput = panel.querySelector('.ngaext-host-in');
+      var hostInput = panel.querySelector('.ngaext-add-host-in');
       function paintHosts() {
         hostListEl.innerHTML = '';
         var list = getExtraHosts();
@@ -2099,45 +2663,80 @@
       var full = String(payload.text || '');
       if (full.length > TEXT_CAP) full = full.substring(0, TEXT_CAP) + '\n\n…（内容过长，已截断）';
       var fmt = payload.format || 'plaintext';
-      if (payload.kind === 'henr') {
-        tag.textContent = payload.plain ? '已读取正文' : '已本地解密';
-      } else {
-        tag.textContent = '已本地解密';
-      }
-      src.textContent = (payload.domain || '') + ' · ' + full.length + ' 字';
+      var label = payload.label
+        ? payload.label
+        : (payload.kind === 'henr'
+          ? (payload.plain ? '已读取正文' : '已本地解密')
+          : (payload.plain ? '已读取正文' : '已本地解密'));
+      card.__ngaextMeta = { text: full, domain: payload.domain || '', label: label };
+      tag.textContent = label;
+      src.textContent = (payload.domain || label) + ' · ' + full.length + ' 字';
 
       addAction(foot, '复制', function () { copyText(full, tag); });
       if (ctx && ctx.url) addAction(foot, '原链', function () { openUrl(ctx.url); });
 
       var preview = previewLen();
       if (showFull() || full.length <= preview) {
-        main.innerHTML = '<div class="ngaext-body"></div>';
-        renderBodyContent(main.querySelector('.ngaext-body'), full, fmt);
+        main.innerHTML = '';
+        if (full.length > preview) {
+          var navFull = document.createElement('div');
+          navFull.className = 'ngaext-nav';
+          var bEndF = document.createElement('button');
+          bEndF.type = 'button'; bEndF.textContent = '跳到本卡结尾';
+          bEndF.addEventListener('click', function () { if (foot.scrollIntoView) foot.scrollIntoView({ behavior: 'smooth', block: 'end' }); });
+          var bNextF = document.createElement('button');
+          bNextF.type = 'button'; bNextF.textContent = '下一张卡';
+          bNextF.addEventListener('click', function () { scrollToNextCard(card); });
+          navFull.appendChild(bEndF);
+          navFull.appendChild(bNextF);
+          main.appendChild(navFull);
+        }
+        var fullBody = document.createElement('div');
+        fullBody.className = 'ngaext-body';
+        renderBodyContent(fullBody, full, fmt);
+        main.appendChild(fullBody);
         renderAttachment(main, payload.attachment, payload.attachmentName);
         return;
       }
 
-      main.innerHTML = '<div class="ngaext-wrap"><div class="ngaext-body"></div><div class="ngaext-fade"></div></div>' +
+      main.innerHTML = '<div class="ngaext-nav" style="display:none;">' +
+        '<button type="button" data-jump-end>跳到本卡结尾</button>' +
+        '<button type="button" data-jump-next>下一张卡</button>' +
+        '<button type="button" data-top-collapse>收起正文</button></div>' +
+        '<div class="ngaext-wrap"><div class="ngaext-body"></div><div class="ngaext-fade"></div></div>' +
         '<button class="ngaext-more"></button>';
+      var nav = main.querySelector('.ngaext-nav');
       var body = main.querySelector('.ngaext-body');
       var fade = main.querySelector('.ngaext-fade');
       var more = main.querySelector('.ngaext-more');
       var expanded = false;
       function paintCollapsed() {
         expanded = false;
+        nav.style.display = 'none';
         body.classList.remove('ngaext-md');
         body.textContent = full.substring(0, preview);
         fade.style.display = '';
         more.textContent = '展开全文（共 ' + full.length + ' 字）';
-        src.textContent = (payload.domain || '') + ' · ' + full.length + ' 字';
+        src.textContent = (payload.domain || label) + ' · ' + full.length + ' 字';
       }
       function paintExpanded() {
         expanded = true;
+        nav.style.display = 'flex';
         renderBodyContent(body, full, fmt);
         fade.style.display = 'none';
         more.textContent = '收起正文';
-        src.textContent = (payload.domain || '') + ' · 全文 ' + full.length + ' 字';
+        src.textContent = (payload.domain || label) + ' · 全文 ' + full.length + ' 字';
       }
+      main.querySelector('[data-jump-end]').addEventListener('click', function () {
+        if (foot.scrollIntoView) foot.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      });
+      main.querySelector('[data-jump-next]').addEventListener('click', function () {
+        scrollToNextCard(card);
+      });
+      main.querySelector('[data-top-collapse]').addEventListener('click', function () {
+        paintCollapsed();
+        if (card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
       paintCollapsed();
       renderAttachment(main, payload.attachment, payload.attachmentName);
       more.addEventListener('click', function () {
@@ -2302,6 +2901,31 @@
       var webPosts = document.querySelectorAll('span[id^="postcontent"], div[id^="postcontent"], .postcontent');
       for (var w = 0; w < webPosts.length; w++) out.push({ el: webPosts[w], byItem: false });
     }
+
+    // 自适应兜底：若未来 NGA 改版更换了类名，启发式定位含外链/密文特征的最小块级容器
+    if (out.length === 0 && document.body && document.body.querySelectorAll) {
+      var cands = document.body.querySelectorAll('div, p, article, section, td, span');
+      for (var c = 0; c < cands.length && out.length < 80; c++) {
+        var node = cands[c];
+        if (!node || !node.tagName || /^(SCRIPT|STYLE|NAV|HEADER|FOOTER)$/i.test(node.tagName)) continue;
+        if (insideCard(node) || (node.classList && node.classList.contains('ngaext-card'))) continue;
+        var txt = node.textContent || '';
+        if (txt.length < 16 || txt.length > 20000) continue;
+        if (!/disroot|paste\.to|notes\.henr\.ee|privatebin|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|富强|嗷|呜|[\u200B\u200C]{8}|%[0-9a-fA-F]{2}|[.\-]{3}/i.test(txt)) {
+          continue;
+        }
+        var hasMatchingChild = false;
+        var kids = node.children || [];
+        for (var ki = 0; ki < kids.length; ki++) {
+          var kt = kids[ki].textContent || '';
+          if (kt.length >= 16 && /disroot|paste\.to|notes\.henr\.ee|privatebin|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|富强|嗷|呜/i.test(kt)) {
+            hasMatchingChild = true;
+            break;
+          }
+        }
+        if (!hasMatchingChild) out.push({ el: node, byItem: false });
+      }
+    }
     return out;
   }
 
@@ -2334,12 +2958,32 @@
         }
 
         var links = findLinksDetailed(text);
+        var localHits = (useLocalDecode() && typeof LocalDecoders !== 'undefined' && LocalDecoders.scanLocalCiphers)
+          ? LocalDecoders.scanLocalCiphers(text) : [];
         if (links.length >= MAX_LINKS_PER_BLOCK) capped = true;
-        if (links.length === 0) { unit.setAttribute('data-ngaext', 'none'); continue; }
+        if (links.length === 0 && localHits.length === 0) { unit.setAttribute('data-ngaext', 'none'); continue; }
 
         var anchor = byItem ? (unit.querySelector('.articleBlock') || unit) : unit;
         if (!anchor || !anchor.parentNode) continue;
         var made = 0;
+        var totalItems = links.length + localHits.length;
+
+        for (var lh = 0; lh < localHits.length; lh++) {
+          if (cardCount() >= MAX_CARDS) { capped = true; break; }
+          var lCard = makeCard(totalItems > 1 ? ('解码 ' + (lh + 1) + '/' + totalItems) : localHits[lh].label);
+          anchor.parentNode.insertBefore(lCard, anchor.nextSibling);
+          anchor = lCard;
+          made++;
+          fillCard(lCard, {
+            ok: true,
+            local: true,
+            label: localHits[lh].label,
+            domain: localHits[lh].label,
+            text: localHits[lh].text,
+            format: 'plaintext'
+          }, null);
+        }
+
         for (var k = 0; k < links.length; k++) {
           if (cardCount() >= MAX_CARDS) { capped = true; break; }
           var url = links[k].url;
@@ -2352,7 +2996,7 @@
           }
           var pws = candidatesFor(floorPws, stickyPw, entry.pws);
 
-          var card = makeCard(links.length > 1 ? ('外链 ' + (k + 1) + '/' + links.length) : '');
+          var card = makeCard(totalItems > 1 ? ('外链 ' + (k + 1) + '/' + links.length) : '');
           anchor.parentNode.insertBefore(card, anchor.nextSibling);
           anchor = card;
           made++;
@@ -2383,6 +3027,7 @@
     }
   };
   if (typeof PrivateBin !== 'undefined') window.__ngaext._privatebin = PrivateBin;
+  if (typeof LocalDecoders !== 'undefined') window.__ngaext._decoders = LocalDecoders;
 
   function unitOf(node) {
     var block = null;
