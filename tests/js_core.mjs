@@ -357,6 +357,11 @@ async function main() {
   const cHit = dec.decodeRoarSegment(classical);
   assert(cHit && cHit.text === '文言测试', '4-char classical decode failed: ' + JSON.stringify(cHit));
 
+  // 回归：枯树洞“泥泞与稻妻”中连续“哈哈哈哈……”不应被误判为 4 字变体密文
+  const laughFp = '哈哈哈哈哈哈哈哈哈哈哈哈哈哈哈哈哈哈！！！！！！\n哈哈哈哈哈哈！\n哈哈哈哈哈。\n到最后，我们都陷进泥潭当中了……';
+  const laughHits = dec.scanLocalCiphers(laughFp);
+  assert(laughHits.length === 0, 'false positive on laugh spam: ' + JSON.stringify(laughHits));
+
   const cvWords = '富强民主文明和谐自由平等公正法治爱国敬业诚信友善';
   const cvHex = Buffer.from('你好世界', 'utf8').toString('hex');
   let cvDuo = [];

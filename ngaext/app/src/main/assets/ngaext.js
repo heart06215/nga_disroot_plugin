@@ -59,20 +59,30 @@
     }
 
     /* ---------- 兽音译者 / 任意 4 字文言变体 ---------- */
+    var PUNCT_RE = /[。，！？；：、（）()【】\[\]「」『』“”‘’"'…—–·,.!?;:\-+=<>\/\\|]/;
+
     function decodeRoarSegment(seg) {
       var s = seg.replace(/\s+/g, '');
       if (s.length < 12 || (s.length - 4) % 8 !== 0) return null;
       // 标准格式：head = [d3, d1, d0], tail = [d2]
       var d0 = s.charAt(2), d1 = s.charAt(1), d2 = s.charAt(s.length - 1), d3 = s.charAt(0);
       if (d0 === d1 || d0 === d2 || d0 === d3 || d1 === d2 || d1 === d3 || d2 === d3) return null;
+      var isDefaultBeast = (d0 === '嗷' && d1 === '呜' && d2 === '啊' && d3 === '~');
+      // 非默认兽音变体：禁止标点混入字母表、提高最短长度门槛，防止“哈哈哈哈……”误判
+      if (!isDefaultBeast) {
+        if (s.length < 20) return null;
+        if (PUNCT_RE.test(d0) || PUNCT_RE.test(d1) || PUNCT_RE.test(d2) || PUNCT_RE.test(d3)) return null;
+      }
       var map = {};
       map[d0] = 0; map[d1] = 1; map[d2] = 2; map[d3] = 3;
       var body = s.slice(3, s.length - 1);
+      var counts = [0, 0, 0, 0];
       var out = '';
       var hexBuf = [];
       for (var i = 0; i < body.length; i += 2) {
         var a = map[body.charAt(i)], b = map[body.charAt(i + 1)];
         if (a === undefined || b === undefined) return null;
+        counts[a]++; counts[b]++;
         var k = (a << 2) | b;
         var pos = (i >>> 1) % 16;
         var nib = (k - pos + 16) % 16;
@@ -84,8 +94,14 @@
           out += String.fromCharCode(code);
         }
       }
+      // 非默认变体要求 4 个字母分布均衡，过滤连续叠字（如“哈哈哈哈……”）
+      if (!isDefaultBeast) {
+        var total = body.length;
+        for (var ci = 0; ci < 4; ci++) {
+          if (counts[ci] === 0 || counts[ci] / total > 0.55) return null;
+        }
+      }
       if (!out || !isReadableText(out)) return null;
-      var isDefaultBeast = (d0 === '嗷' && d1 === '呜' && d2 === '啊' && d3 === '~');
       return {
         label: isDefaultBeast ? '兽音译者解码' : ('4字变体解码（' + d0 + d1 + d2 + d3 + '）'),
         text: out
@@ -1120,19 +1136,34 @@
   }
 
   /* ---------- 安全 Markdown 渲染（纯 DOM 构建，防 XSS） ---------- */
+  function unescapeMd(s) {
+    return String(s || '').replace(/\\([\\`*_{}\[\]()#+\-.!~])/g, '$1');
+  }
+
+  function looksLikeMarkdown(text) {
+    var s = String(text || '');
+    if (s.length < 4) return false;
+    return /\*\*[^*\n]{1,120}\*\*/.test(s) ||
+      /(?:^|\n)#{1,3}\s+\S/.test(s) ||
+      /(?:^|\n)(?:={3,}|-{3,})\s*(?:\n|$)/.test(s) ||
+      /\\[*_`]/.test(s);
+  }
+
   function appendInlineMd(parent, line) {
+    // 规范化 notes.henr.ee 常见的相邻粗体标记（如 q群****1098891980****）
+    var normalized = String(line || '').replace(/\*{4,}/g, '');
     var re = /(\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\[[^\]\n]+?\]\(https?:\/\/[^\s)]+?\))/g;
     var last = 0, m;
-    while ((m = re.exec(line)) !== null) {
-      if (m.index > last) parent.appendChild(document.createTextNode(line.slice(last, m.index)));
+    while ((m = re.exec(normalized)) !== null) {
+      if (m.index > last) parent.appendChild(document.createTextNode(unescapeMd(normalized.slice(last, m.index))));
       var tok = m[0];
       if (tok.slice(0, 2) === '**' && tok.slice(-2) === '**') {
         var b = document.createElement('strong');
-        b.textContent = tok.slice(2, -2);
+        b.textContent = unescapeMd(tok.slice(2, -2));
         parent.appendChild(b);
       } else if (tok.charAt(0) === '*' && tok.slice(-1) === '*') {
         var em = document.createElement('em');
-        em.textContent = tok.slice(1, -1);
+        em.textContent = unescapeMd(tok.slice(1, -1));
         parent.appendChild(em);
       } else if (tok.charAt(0) === '`') {
         var c = document.createElement('code');
@@ -1143,20 +1174,21 @@
         if (lm) {
           var a = document.createElement('a');
           a.href = lm[2]; a.target = '_blank'; a.rel = 'noopener noreferrer';
-          a.textContent = lm[1];
+          a.textContent = unescapeMd(lm[1]);
           parent.appendChild(a);
         } else {
-          parent.appendChild(document.createTextNode(tok));
+          parent.appendChild(document.createTextNode(unescapeMd(tok)));
         }
       }
       last = m.index + tok.length;
     }
-    if (last < line.length) parent.appendChild(document.createTextNode(line.slice(last)));
+    if (last < normalized.length) parent.appendChild(document.createTextNode(unescapeMd(normalized.slice(last))));
   }
 
   function renderBodyContent(container, text, format) {
     container.innerHTML = '';
-    if (format !== 'markdown' || !useMarkdown()) {
+    var renderAsMd = useMarkdown() && (format === 'markdown' || looksLikeMarkdown(text));
+    if (!renderAsMd) {
       container.classList.remove('ngaext-md');
       container.textContent = text;
       return;
@@ -1186,7 +1218,7 @@
         i++;
         continue;
       }
-      if (/^(-{3,}|\*{3,})\s*$/.test(line)) {
+      if (/^(-{3,}|\*{3,}|={3,})\s*$/.test(line) || /^=\s*$/.test(line)) {
         container.appendChild(document.createElement('hr'));
         i++;
         continue;
@@ -2174,9 +2206,41 @@
           var pws = candidatesFor(floorPws, stickyPw, entry.pws);
 
           var card = makeCard(totalItems > 1 ? ('外链 ' + (k + 1) + '/' + links.length) : '');
+          card.setAttribute('data-ngaext-url', url);
           anchor.parentNode.insertBefore(card, anchor.nextSibling);
           anchor = card;
           made++;
+
+          // 同页重复外链（如回复楼层引用楼主外链）：默认折叠为精简提示，避免重复刷出几万字卡片
+          var prevCards = document.querySelectorAll ? document.querySelectorAll('.ngaext-card[data-ngaext-url]') : [];
+          var dupTarget = null;
+          for (var pc = 0; pc < prevCards.length; pc++) {
+            if (prevCards[pc] !== card && prevCards[pc].getAttribute('data-ngaext-url') === url) {
+              dupTarget = prevCards[pc];
+              break;
+            }
+          }
+          if (dupTarget) {
+            var dMain = card.querySelector('.ngaext-main');
+            var dTag = card.querySelector('.ngaext-tag');
+            var dSrc = card.querySelector('.ngaext-src');
+            var dFoot = card.querySelector('.ngaext-foot');
+            if (dTag) dTag.textContent = '同上已转译';
+            if (dSrc) dSrc.textContent = '引用重复外链';
+            if (dMain) dMain.textContent = '此链接已在本页上方转译，点击下方按钮可跳转到上方卡片或在此展开。';
+            if (dFoot) {
+              addAction(dFoot, '跳到上方', (function (tgt) {
+                return function () { if (tgt && tgt.scrollIntoView) tgt.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+              })(dupTarget));
+              addAction(dFoot, '在此展开', (function (cEl, u, ps) {
+                return function () {
+                  if (cache[u]) fillCard(cEl, cache[u], { url: u, pws: ps });
+                  else retry(cEl, { url: u, pws: ps });
+                };
+              })(card, url, pws));
+            }
+            continue;
+          }
 
           var cached = cache[url];
           if (cached) { fillCard(card, cached, { url: url, pws: pws }); continue; }

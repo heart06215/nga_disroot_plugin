@@ -57,20 +57,30 @@
     }
 
     /* ---------- 兽音译者 / 任意 4 字文言变体 ---------- */
+    var PUNCT_RE = /[。，！？；：、（）()【】\[\]「」『』“”‘’"'…—–·,.!?;:\-+=<>\/\\|]/;
+
     function decodeRoarSegment(seg) {
       var s = seg.replace(/\s+/g, '');
       if (s.length < 12 || (s.length - 4) % 8 !== 0) return null;
       // 标准格式：head = [d3, d1, d0], tail = [d2]
       var d0 = s.charAt(2), d1 = s.charAt(1), d2 = s.charAt(s.length - 1), d3 = s.charAt(0);
       if (d0 === d1 || d0 === d2 || d0 === d3 || d1 === d2 || d1 === d3 || d2 === d3) return null;
+      var isDefaultBeast = (d0 === '嗷' && d1 === '呜' && d2 === '啊' && d3 === '~');
+      // 非默认兽音变体：禁止标点混入字母表、提高最短长度门槛，防止“哈哈哈哈……”误判
+      if (!isDefaultBeast) {
+        if (s.length < 20) return null;
+        if (PUNCT_RE.test(d0) || PUNCT_RE.test(d1) || PUNCT_RE.test(d2) || PUNCT_RE.test(d3)) return null;
+      }
       var map = {};
       map[d0] = 0; map[d1] = 1; map[d2] = 2; map[d3] = 3;
       var body = s.slice(3, s.length - 1);
+      var counts = [0, 0, 0, 0];
       var out = '';
       var hexBuf = [];
       for (var i = 0; i < body.length; i += 2) {
         var a = map[body.charAt(i)], b = map[body.charAt(i + 1)];
         if (a === undefined || b === undefined) return null;
+        counts[a]++; counts[b]++;
         var k = (a << 2) | b;
         var pos = (i >>> 1) % 16;
         var nib = (k - pos + 16) % 16;
@@ -82,8 +92,14 @@
           out += String.fromCharCode(code);
         }
       }
+      // 非默认变体要求 4 个字母分布均衡，过滤连续叠字（如“哈哈哈哈……”）
+      if (!isDefaultBeast) {
+        var total = body.length;
+        for (var ci = 0; ci < 4; ci++) {
+          if (counts[ci] === 0 || counts[ci] / total > 0.55) return null;
+        }
+      }
       if (!out || !isReadableText(out)) return null;
-      var isDefaultBeast = (d0 === '嗷' && d1 === '呜' && d2 === '啊' && d3 === '~');
       return {
         label: isDefaultBeast ? '兽音译者解码' : ('4字变体解码（' + d0 + d1 + d2 + d3 + '）'),
         text: out
