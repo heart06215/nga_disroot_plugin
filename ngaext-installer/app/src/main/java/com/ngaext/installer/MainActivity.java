@@ -1,18 +1,19 @@
 package com.ngaext.installer;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -27,12 +28,11 @@ import java.io.File;
 public class MainActivity extends Activity {
 
     private static final int REQ_PICK_APK = 101;
-    private static final int REQ_NOTIF_PERM = 102;
     private static final String PREF_SHARE_MODE = "share_mode_enabled";
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView envCard, status, log;
-    private Button btnBuild, btnHotUpdate, btnPickApk, btnOpenNga;
+    private Button btnBuild, btnPickApk, btnOpenNga;
     private ProgressBar progress;
     private File patched;
     private boolean oneClickPending;
@@ -126,24 +126,19 @@ public class MainActivity extends Activity {
 
         btnBuild = new Button(this);
         btnBuild.setText("一键安装 NGA 插件");
-        styleMainButton(btnBuild);
-        btnBuild.setOnClickListener(v -> startPatch(true, null, null));
-
-        btnHotUpdate = new Button(this);
-        btnHotUpdate.setText("在线更新插件（60KB）");
-        styleMainButton(btnHotUpdate);
-        btnHotUpdate.setOnClickListener(v -> checkRemoteUpdate());
-
-        btnPickApk = new Button(this);
-        btnPickApk.setText("选择本地官方 APK");
-        styleMainButton(btnPickApk);
-        btnPickApk.setOnClickListener(v -> pickLocalApk());
+        stylePrimaryButton(btnBuild);
+        btnBuild.setOnClickListener(v -> onPrimaryAction());
 
         btnOpenNga = new Button(this);
         btnOpenNga.setText("打开 NGA");
-        styleMainButton(btnOpenNga);
+        styleSecondaryButton(btnOpenNga);
         btnOpenNga.setVisibility(View.GONE);
         btnOpenNga.setOnClickListener(v -> openNga());
+
+        btnPickApk = new Button(this);
+        btnPickApk.setText("选择本地官方 APK");
+        styleSecondaryButton(btnPickApk);
+        btnPickApk.setOnClickListener(v -> pickLocalApk());
 
         // 可选开关：免改包分享转译模式（默认关闭）
         LinearLayout shareRow = new LinearLayout(this);
@@ -181,10 +176,15 @@ public class MainActivity extends Activity {
         root.addView(envCard, envLp);
         root.addView(status);
         root.addView(progress, progLp);
-        root.addView(btnBuild);
-        root.addView(btnHotUpdate);
-        root.addView(btnPickApk);
-        root.addView(btnOpenNga);
+        LinearLayout.LayoutParams primaryLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        primaryLp.setMargins(0, 0, 0, dp(12));
+        LinearLayout.LayoutParams secondaryLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        secondaryLp.setMargins(0, 0, 0, dp(10));
+        root.addView(btnBuild, primaryLp);
+        root.addView(btnOpenNga, secondaryLp);
+        root.addView(btnPickApk, secondaryLp);
         root.addView(shareRow);
         root.addView(diag);
         root.addView(scroll, new LinearLayout.LayoutParams(
@@ -259,8 +259,8 @@ public class MainActivity extends Activity {
                 sb.append("状态：多包 Split APK（请用「选择本地官方 APK」）");
                 btnBuild.setText("一键安装 NGA 插件");
             } else if (currentEnv.canHotUpdate()) {
-                sb.append("状态：已安装同密钥改版（3 秒原地热更新，不掉登录）");
-                btnBuild.setText("一键热更新插件（3 秒 · 保留登录）");
+                sb.append("状态：已安装同密钥改版（原地热更新，不掉登录）");
+                btnBuild.setText("一键更新插件（保留登录）");
             } else if (currentEnv.hasLspatch) {
                 sb.append("状态：已安装改版但签名不同（需重新安装）");
                 btnBuild.setText("一键重新安装 NGA 插件");
@@ -270,13 +270,6 @@ public class MainActivity extends Activity {
             }
         }
         envCard.setText(sb.toString());
-    }
-
-    private void requestNotifIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF_PERM);
-        }
     }
 
     private void handleIncomingApkIntent(Intent intent) {
@@ -310,39 +303,40 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void checkRemoteUpdate() {
-        setBusy(true);
-        progress.setVisibility(View.VISIBLE);
-        status.setText("正在检查新版本…");
-        append("--- 检查在线更新 ---");
-        String curVer = currentEnv != null ? currentEnv.bundledModuleVersion : "";
-        ModuleUpdater.checkAndDownload(this, curVer, new ModuleUpdater.Callback() {
-            @Override public void onLog(String line) { append(line); }
-            @Override public void onReady(ModuleUpdater.ReleaseInfo info) {
-                ui.post(() -> {
-                    if (info.upToDate) {
-                        progress.setVisibility(View.GONE);
-                        setBusy(false);
-                        status.setText("当前已是最新版本 " + info.tag);
-                        return;
-                    }
-                    status.setText("已获取 " + info.tag + "，正在合并到 NGA…");
-                    startPatch(true, info.downloadedModule, null);
-                });
-            }
-            @Override public void onError(String message) {
-                ui.post(() -> {
-                    progress.setVisibility(View.GONE);
-                    setBusy(false);
-                    status.setText("在线更新失败：" + message);
-                    append("更新失败：" + message);
-                });
-            }
-        });
+    private void onPrimaryAction() {
+        if (currentEnv != null && currentEnv.canHotUpdate()) {
+            // 合并“在线更新”与“一键热更新”：先检查线上新版，无新版或离线时自动用内置模块原地更新
+            setBusy(true);
+            progress.setVisibility(View.VISIBLE);
+            status.setText("正在检查更新并准备原地更新…");
+            append("--- 检查在线更新 ---");
+            String curVer = currentEnv.bundledModuleVersion;
+            ModuleUpdater.checkAndDownload(this, curVer, new ModuleUpdater.Callback() {
+                @Override public void onLog(String line) { append(line); }
+                @Override public void onReady(ModuleUpdater.ReleaseInfo info) {
+                    ui.post(() -> {
+                        if (info.upToDate || info.downloadedModule == null) {
+                            append("线上无更新版本，使用内置模块原地热更新…");
+                            startPatch(true, null, null);
+                            return;
+                        }
+                        append("已获取线上新版本 " + info.tag + "，正在合并到 NGA…");
+                        startPatch(true, info.downloadedModule, null);
+                    });
+                }
+                @Override public void onError(String message) {
+                    ui.post(() -> {
+                        append("在线检查跳过（" + message + "），改用内置模块热更新…");
+                        startPatch(true, null, null);
+                    });
+                }
+            });
+            return;
+        }
+        startPatch(true, null, null);
     }
 
     private void startPatch(boolean oneClick, File customModule, Uri localApkUri) {
-        requestNotifIfNeeded();
         oneClickPending = oneClick;
         setBusy(true);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -353,16 +347,42 @@ public class MainActivity extends Activity {
         PatchService.start(this, customModule, localApkUri);
     }
 
-    private static void styleMainButton(Button b) {
-        b.setTextSize(17);
+    private int dp(int v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private void stylePrimaryButton(Button b) {
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
-        b.setPadding(20, 26, 20, 26);
+        b.setTextColor(0xFFFFFFFF);
+        b.setMinHeight(dp(64));
+        b.setPadding(dp(20), dp(18), dp(20), dp(18));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF8A6A22);
+        bg.setCornerRadius(dp(12));
+        b.setBackground(bg);
+    }
+
+    private void styleSecondaryButton(Button b) {
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        b.setAllCaps(false);
+        b.setTextColor(0xFF4A3D29);
+        b.setMinHeight(dp(50));
+        b.setPadding(dp(16), dp(12), dp(16), dp(12));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFFF3E9D2);
+        bg.setStroke(dp(1), 0xFFD9C7A3);
+        bg.setCornerRadius(dp(10));
+        b.setBackground(bg);
     }
 
     private void setBusy(boolean busy) {
         btnBuild.setEnabled(!busy);
-        btnHotUpdate.setEnabled(!busy);
+        btnBuild.setAlpha(busy ? 0.6f : 1.0f);
         btnPickApk.setEnabled(!busy);
+        btnOpenNga.setEnabled(!busy);
     }
 
     private void uninstallThenInstall(File apk) {
@@ -423,16 +443,6 @@ public class MainActivity extends Activity {
             append("补丁包不存在，请重新生成");
             return;
         }
-        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            append("请先允许本应用安装未知来源应用");
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + getPackageName())));
-            } catch (Throwable t) {
-                append("请手动到系统设置里允许安装未知应用");
-            }
-            return;
-        }
         status.setText("正在提交安装请求…");
         PackageInstallerHelper.installApk(this, patched, new PackageInstallerHelper.InstallCallback() {
             @Override
@@ -449,6 +459,17 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     status.setText(message);
                     append("安装提示：" + message);
+                    // 仅当直接拉起安装失败且确实缺少未知来源权限时，才引导打开系统设置
+                    String msgLow = String.valueOf(message).toLowerCase(java.util.Locale.ROOT);
+                    if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()
+                            && (msgLow.contains("permission") || msgLow.contains("security") || msgLow.contains("unknown"))) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Throwable t) {
+                            append("请手动到系统设置里允许安装未知应用");
+                        }
+                    }
                 });
             }
         });
