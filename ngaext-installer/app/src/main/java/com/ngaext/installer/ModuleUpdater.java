@@ -21,9 +21,9 @@ final class ModuleUpdater {
     private static final String REPO = "heart06215/nga_disroot_plugin";
     private static final String API_LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String[] MIRRORS = {
-            "",
-            "https://ghfast.top/",
-            "https://gh-proxy.com/"
+            "https://gh-proxy.com/",
+            "https://ghproxy.net/",
+            ""
     };
 
     static final class ReleaseInfo {
