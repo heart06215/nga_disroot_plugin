@@ -18,7 +18,7 @@ import java.util.Locale;
 /** 从 GitHub Releases（含国内镜像回退）下载 60KB 模块 APK 并校验 SHA-256。 */
 final class ModuleUpdater {
 
-    private static final String REPO = "heart06215/nga_disroot_plugin";
+    private static final String REPO = "heart06215/nga_privatebin_plugin";
     private static final String API_LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String[] MIRRORS = {
             "https://gh-proxy.com/",

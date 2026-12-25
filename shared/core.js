@@ -21,7 +21,7 @@
   var HOSTS_KEY = 'ngaext.extraHosts';
   var LAST_THREAD_KEY = 'ngaext.lastThreadKey';
   var STORE_KEY = 'ngaext.pwstore.v3';
-  var REPO_URL = 'https://github.com/heart06215/nga_disroot_plugin';
+  var REPO_URL = 'https://github.com/heart06215/nga_privatebin_plugin';
   var REQUEST_TIMEOUT = 45000;
 
   var BUILTIN_HOSTS = [

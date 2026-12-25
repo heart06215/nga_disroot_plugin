@@ -19,7 +19,7 @@
 
 ## 一键安装（按平台自动适配）
 
-打开 **[一键下载引导页](https://heart06215.github.io/nga_disroot_plugin/)**（源码见 [`docs/index.html`](docs/index.html)，自动识别 Android / iOS / 电脑，并提供国内镜像切换）。
+打开 **[一键下载引导页](https://heart06215.github.io/nga_privatebin_plugin/)**（源码见 [`docs/index.html`](docs/index.html)，自动识别 Android / iOS / 电脑，并提供国内镜像切换）。
 
 ### 方式一：Android 一键安装器 APK（免 Root，推荐）
 

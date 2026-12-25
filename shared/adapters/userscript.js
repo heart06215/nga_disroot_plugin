@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         NGA 网页文本转译 (PrivateBin)
-// @namespace    https://github.com/heart06215/nga_disroot_plugin
+// @namespace    https://github.com/heart06215/nga_privatebin_plugin
 // @version      __NGAEXT_VERSION__
 // @description  把 NGA 帖子里的 PrivateBin（含 disroot 等节点）及常见外链在本地解密并直接显示在楼层下方（支持 v1/v2、Markdown、永久缓存）
 // @author       NGAExt
@@ -14,8 +14,8 @@
 // @match        *://g.nga.cn/thread.php*
 // @grant        GM_xmlhttpRequest
 // @connect      *
-// @updateURL    https://raw.githubusercontent.com/heart06215/nga_disroot_plugin/main/userscript/ngaext.user.js
-// @downloadURL  https://raw.githubusercontent.com/heart06215/nga_disroot_plugin/main/userscript/ngaext.user.js
+// @updateURL    https://raw.githubusercontent.com/heart06215/nga_privatebin_plugin/main/userscript/ngaext.user.js
+// @downloadURL  https://raw.githubusercontent.com/heart06215/nga_privatebin_plugin/main/userscript/ngaext.user.js
 // @run-at       document-end
 // @license      GPL-3.0
 // ==/UserScript==
