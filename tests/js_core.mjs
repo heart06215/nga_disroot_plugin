@@ -399,7 +399,52 @@ async function main() {
   const r13 = dec.decodeManual('uryyb jbeyq');
   assert(r13 && r13.text === 'hello world', 'rot13 manual decode failed');
 
-  console.log('js_core: OK (android/ios/userscript, v1+v2, plain pastes, all local decoders, pure-JS inflate)');
+  // 佛曰 / 与佛论禅真实样本（来自 playGitboy/YuFoLunChan）
+  const foSample = '佛曰：奢他奢所諳訶滅呐老至皤婆悉罰蒙怯諸侄遠諳知奢藐呐滅哆滅缽佛蘇諸薩大諳藐阿不有奢豆槃罰數怯室喝怯藝呐怖彌怯佛世滅怯耨冥無涅心佛無曰摩怖逝度無集呐耨羅輸罰帝奢朋冥究盧諸般參耨朋究寫瑟梵道梵遠勝涅皤婆怯醯者迦智奢遮缽姪俱朋世皤無舍寫呼悉迦集諳亦等冥若冥般心娑哆道冥倒俱故迦諳遮槃那';
+  const foHits = dec.scanLocalCiphers(foSample);
+  assert(foHits.length === 1 && foHits[0].label.includes('佛曰') && foHits[0].text.length > 5,
+    'foYue real sample decode failed: ' + JSON.stringify(foHits));
+  // 无前缀纯佛曰密文也应自动识别
+  const foNoPrefix = dec.scanLocalCiphers(foSample.replace(/^佛曰：/, ''));
+  assert(foNoPrefix.length === 1 && foNoPrefix[0].text === foHits[0].text,
+    'foYue no-prefix decode failed: ' + JSON.stringify(foNoPrefix));
+
+  // 熊曰 / 与熊论道（来自 SheepChef/Abracadabra Issue #123 真实样本）
+  const xiongSample = '熊曰：呋食食很捕既嗡嗄嗥呱哞家嘿呦嗚咬很冬怎常發誘和更嚄喜沒性果嚁冬唬很擊覺咬喜溫擊發呦襲既哈噔非嗚山人訴你盜誘告既噔囑吖囑非歡蜜洞現象既果偶怎嗒和堅常嗄我偶嗥氏';
+  const xiongHits = dec.scanLocalCiphers(xiongSample);
+  assert(xiongHits.some((h) => h.text === 'magnet:?xt=urn:btih:00722F040871F58F011A38EA42FC206B494C1CF1'),
+    'xiongYue real sample decode failed: ' + JSON.stringify(xiongHits));
+
+  // Unicode 转义 & HTML 实体
+  const uniHits = dec.scanLocalCiphers('正文 \\u6d4b\\u8bd5\\u89e3\\u7801');
+  assert(uniHits.some((h) => h.text === '测试解码'), 'unicode escape decode failed: ' + JSON.stringify(uniHits));
+  const entHits = dec.scanLocalCiphers('实体 &#27979;&#35797;&#x89e3;&#x7801;');
+  assert(entHits.some((h) => h.text === '测试解码'), 'html entity decode failed: ' + JSON.stringify(entHits));
+
+  // Base32 (RFC 4648)
+  function b32Encode(buf) {
+    const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let bits = 0, val = 0, out = '';
+    for (const byte of buf) {
+      val = (val << 8) | byte;
+      bits += 8;
+      while (bits >= 5) { bits -= 5; out += alpha[(val >>> bits) & 31]; }
+    }
+    if (bits > 0) out += alpha[(val << (5 - bits)) & 31];
+    while (out.length % 8) out += '=';
+    return out;
+  }
+  const b32Sample = b32Encode(Buffer.from('测试Base32中文解码', 'utf8'));
+  const b32Hits = dec.scanLocalCiphers('Base32: ' + b32Sample);
+  assert(b32Hits.some((h) => h.text === '测试Base32中文解码'), 'base32 decode failed: ' + JSON.stringify(b32Hits));
+
+  // 凯撒移位探测（自动识别出 https://）
+  const shifted = dec.caesarShift('https://notes.henr.ee/test', 23);
+  const caesarHit = dec.decodeManual(shifted);
+  assert(caesarHit && caesarHit.text === 'https://notes.henr.ee/test',
+    'caesar manual decode failed: ' + JSON.stringify(caesarHit));
+
+  console.log('js_core: OK (android/ios/userscript, v1+v2, plain pastes, all local decoders incl. 佛曰/熊曰/Unicode/Base32/Caesar, pure-JS inflate)');
 }
 
 main().catch((e) => {

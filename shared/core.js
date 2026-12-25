@@ -1099,7 +1099,7 @@
         '<div class="ngaext-settings-row">' +
         '<button class="ngaext-set-btn" data-copy-all type="button">复制全部汇总</button>' +
         '<button class="ngaext-set-btn" data-export-txt type="button">导出合并 TXT</button></div>' +
-        '<div style="font-size:12px;color:#8B7857;margin-top:8px;">手动密文解码（兽音/4字文言/核心价值观/Base64/摩斯/ROT13）</div>' +
+        '<div style="font-size:12px;color:#8B7857;margin-top:8px;">手动密文解码（佛曰/熊曰/兽音/4字文言/核心价值观/Base64/Base32/Unicode/HTML实体/摩斯/Hex/URL/零宽/凯撒）</div>' +
         '<div class="ngaext-settings-row">' +
         '<input class="ngaext-host-in ngaext-manual-in" type="text" placeholder="粘贴密文后点解码" />' +
         '<button class="ngaext-set-btn" data-manual-dec type="button">解码</button></div>' +
@@ -1714,14 +1714,14 @@
         if (insideCard(node) || (node.classList && node.classList.contains('ngaext-card'))) continue;
         var txt = node.textContent || '';
         if (txt.length < 16 || txt.length > 20000) continue;
-        if (!/disroot|paste\.to|notes\.henr\.ee|privatebin|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|富强|嗷|呜|[\u200B\u200C]{8}|%[0-9a-fA-F]{2}|[.\-]{3}/i.test(txt)) {
+        if (!/disroot|paste\.to|notes\.henr\.ee|privatebin|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|佛曰|与佛论禅|熊曰|与熊论道|呋|富强|嗷|呜|\\u[0-9a-f]{4}|&#x?[0-9a-f]+;|[\u200B\u200C]{8}|%[0-9a-fA-F]{2}|[.\-]{3}/i.test(txt)) {
           continue;
         }
         var hasMatchingChild = false;
         var kids = node.children || [];
         for (var ki = 0; ki < kids.length; ki++) {
           var kt = kids[ki].textContent || '';
-          if (kt.length >= 16 && /disroot|paste\.to|notes\.henr\.ee|privatebin|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|富强|嗷|呜/i.test(kt)) {
+          if (kt.length >= 16 && /disroot|paste\.to|notes\.henr\.ee|privatebin|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|佛曰|与佛论禅|熊曰|与熊论道|富强|嗷|呜/i.test(kt)) {
             hasMatchingChild = true;
             break;
           }
