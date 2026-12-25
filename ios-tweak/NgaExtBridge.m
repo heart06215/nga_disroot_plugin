@@ -141,15 +141,19 @@ willPerformHTTPRedirection:(NSHTTPURLResponse *)response
     NSString *host = url.host.lowercaseString;
     if (!host.length) return NO;
     if ([host isEqualToString:@"disroot.org"] || [host hasSuffix:@".disroot.org"]) return YES;
-    if ([host isEqualToString:@"paste.to"]) return YES;
-    if ([host isEqualToString:@"notes.henr.ee"]) return YES;
-    if ([host isEqualToString:@"privatebin.net"]) return YES;
-    if ([host isEqualToString:@"paste.mozilla.org"]) return YES;
-    if ([host isEqualToString:@"bin.idrix.fr"]) return YES;
-    if ([host isEqualToString:@"rentry.co"] || [host isEqualToString:@"rentry.org"]) return YES;
-    if ([host isEqualToString:@"pastebin.com"]) return YES;
-    if ([host isEqualToString:@"dpaste.org"] || [host isEqualToString:@"dpaste.com"]) return YES;
-    if ([host isEqualToString:@"paste.rs"] || [host isEqualToString:@"paste.ee"]) return YES;
+    static NSSet<NSString *> *kBuiltinHosts;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        kBuiltinHosts = [NSSet setWithArray:@[
+            @"paste.to", @"notes.henr.ee", @"privatebin.net", @"paste.mozilla.org", @"bin.idrix.fr",
+            @"paste.plus", @"privatebin.cc", @"anonpaste.org", @"0bin.ch", @"bin.bloat.cat", @"bin.0xfc.de", @"bin.2255.me",
+            @"bin.outv.im", @"bin.garbaye.fr", @"0g.gg", @"0.0g.gg", @"03c.de", @"paste.utilibre.org", @"paste.coalserver.de",
+            @"paste.dunkelheit.org", @"paste.encrypt.co.il", @"privatebin.oxidizer.de", @"privatebin.unige.ch", @"p.bittenbyt.es",
+            @"rentry.co", @"rentry.org", @"pastebin.com", @"dpaste.org", @"dpaste.com", @"paste.rs", @"paste.ee",
+            @"pastes.io", @"paste.debian.net", @"bpa.st", @"pastecode.io", @"paste.c-net.org", @"termbin.com", @"hastebin.com", @"paste.centos.org"
+        ]];
+    });
+    if ([kBuiltinHosts containsObject:host]) return YES;
     for (id item in extraHosts) {
         if (![item isKindOfClass:[NSString class]]) continue;
         NSString *eh = [((NSString *)item) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;

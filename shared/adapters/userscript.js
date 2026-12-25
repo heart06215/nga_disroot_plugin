@@ -118,6 +118,20 @@ __SHARED_DECODERS__
         if (p.indexOf('/p/') === 0) return { url: 'https://paste.ee/r/' + p.slice(3), format: 'plaintext', host: h };
         return { url: 'https://paste.ee' + p, format: 'plaintext', host: h };
       }
+      if (h === 'pastes.io' || h === 'bpa.st' || h === 'pastecode.io' || h === 'hastebin.com') {
+        return { url: 'https://' + h + (p.indexOf('/raw/') === 0 ? p : ('/raw' + p)), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.debian.net') {
+        return { url: 'https://paste.debian.net' + (p.indexOf('/plain/') === 0 ? p : ('/plain' + p)), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.c-net.org' || h === 'termbin.com') {
+        return { url: 'https://' + h + p, format: 'plaintext', host: h };
+      }
+      if (h === 'paste.centos.org') {
+        if (p.indexOf('/view/raw/') === 0) return { url: 'https://paste.centos.org' + p, format: 'plaintext', host: h };
+        if (p.indexOf('/view/') === 0) return { url: 'https://paste.centos.org/view/raw/' + p.slice(6), format: 'plaintext', host: h };
+        return { url: 'https://paste.centos.org/view/raw' + p, format: 'plaintext', host: h };
+      }
     } catch (e) {}
     return null;
   }
@@ -127,10 +141,15 @@ __SHARED_DECODERS__
       var u = new URL(urlStr);
       if (u.protocol !== 'https:') return false;
       var host = u.hostname.toLowerCase();
-      if (host === 'paste.to' || host === 'notes.henr.ee' || host === 'disroot.org' || host.slice(-12) === '.disroot.org' ||
-          host === 'privatebin.net' || host === 'paste.mozilla.org' || host === 'bin.idrix.fr' ||
-          host === 'rentry.co' || host === 'rentry.org' || host === 'pastebin.com' ||
-          host === 'dpaste.org' || host === 'dpaste.com' || host === 'paste.rs' || host === 'paste.ee') {
+      var ALLOWED_SET = [
+        'paste.to','notes.henr.ee','disroot.org','privatebin.net','paste.mozilla.org','bin.idrix.fr',
+        'paste.plus','privatebin.cc','anonpaste.org','0bin.ch','bin.bloat.cat','bin.0xfc.de','bin.2255.me',
+        'bin.outv.im','bin.garbaye.fr','0g.gg','0.0g.gg','03c.de','paste.utilibre.org','paste.coalserver.de',
+        'paste.dunkelheit.org','paste.encrypt.co.il','privatebin.oxidizer.de','privatebin.unige.ch','p.bittenbyt.es',
+        'rentry.co','rentry.org','pastebin.com','dpaste.org','dpaste.com','paste.rs','paste.ee',
+        'pastes.io','paste.debian.net','bpa.st','pastecode.io','paste.c-net.org','termbin.com','hastebin.com','paste.centos.org'
+      ];
+      if (host.slice(-12) === '.disroot.org' || ALLOWED_SET.indexOf(host) >= 0) {
         return true;
       }
       if (Array.isArray(extraHosts)) {

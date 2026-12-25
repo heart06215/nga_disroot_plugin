@@ -25,6 +25,17 @@ public class PbClientTest {
         assertTrue(PbClient.isAllowedUrl("https://dpaste.com/XYZ99"));
         assertTrue(PbClient.isAllowedUrl("https://paste.rs/abc12"));
         assertTrue(PbClient.isAllowedUrl("https://paste.ee/p/abcde"));
+        assertTrue(PbClient.isAllowedUrl("https://paste.plus/?0123456789abcdef#key"));
+        assertTrue(PbClient.isAllowedUrl("https://anonpaste.org/?0123456789abcdef#key"));
+        assertTrue(PbClient.isAllowedUrl("https://0bin.ch/?0123456789abcdef#key"));
+        assertTrue(PbClient.isAllowedUrl("https://pastes.io/abc12"));
+        assertTrue(PbClient.isAllowedUrl("https://paste.debian.net/12345"));
+        assertTrue(PbClient.isAllowedUrl("https://bpa.st/XYZ12"));
+        assertTrue(PbClient.isAllowedUrl("https://pastecode.io/abc12"));
+        assertTrue(PbClient.isAllowedUrl("https://paste.c-net.org/Demo1"));
+        assertTrue(PbClient.isAllowedUrl("https://termbin.com/abcd"));
+        assertTrue(PbClient.isAllowedUrl("https://hastebin.com/hello123"));
+        assertTrue(PbClient.isAllowedUrl("https://paste.centos.org/view/abcdef"));
 
         assertFalse(PbClient.isAllowedUrl("http://paste.to/?0123456789abcdef#key"));
         assertFalse(PbClient.isAllowedUrl("http://rentry.co/abc123"));
@@ -48,6 +59,14 @@ public class PbClientTest {
         assertEquals("https://dpaste.com/XYZ1.txt", PbClient.plainPasteRawUrl("https://dpaste.com/XYZ1"));
         assertEquals("https://paste.rs/ab12", PbClient.plainPasteRawUrl("https://paste.rs/ab12"));
         assertEquals("https://paste.ee/r/p123", PbClient.plainPasteRawUrl("https://paste.ee/p/p123"));
+        assertEquals("https://pastes.io/raw/ab12", PbClient.plainPasteRawUrl("https://pastes.io/ab12"));
+        assertEquals("https://paste.debian.net/plain/12345", PbClient.plainPasteRawUrl("https://paste.debian.net/12345"));
+        assertEquals("https://bpa.st/raw/XYZ12", PbClient.plainPasteRawUrl("https://bpa.st/XYZ12"));
+        assertEquals("https://pastecode.io/raw/abc12", PbClient.plainPasteRawUrl("https://pastecode.io/abc12"));
+        assertEquals("https://paste.c-net.org/Demo1", PbClient.plainPasteRawUrl("https://paste.c-net.org/Demo1"));
+        assertEquals("https://termbin.com/abcd", PbClient.plainPasteRawUrl("https://termbin.com/abcd"));
+        assertEquals("https://hastebin.com/raw/hello123", PbClient.plainPasteRawUrl("https://hastebin.com/hello123"));
+        assertEquals("https://paste.centos.org/view/raw/abcdef", PbClient.plainPasteRawUrl("https://paste.centos.org/view/abcdef"));
         assertNull(PbClient.plainPasteRawUrl("https://paste.to/?0123456789abcdef#key"));
     }
 

@@ -274,6 +274,32 @@ public final class PbClient {
             if (host.equals("paste.ee")) {
                 return "https://paste.ee" + (path.startsWith("/p/") ? ("/r/" + path.substring(3)) : path);
             }
+            if (host.equals("pastes.io")) {
+                return "https://pastes.io" + (path.startsWith("/raw/") ? path : ("/raw" + path));
+            }
+            if (host.equals("paste.debian.net")) {
+                return "https://paste.debian.net" + (path.startsWith("/plain/") ? path : ("/plain" + path));
+            }
+            if (host.equals("bpa.st")) {
+                return "https://bpa.st" + (path.startsWith("/raw/") ? path : ("/raw" + path));
+            }
+            if (host.equals("pastecode.io")) {
+                return "https://pastecode.io" + (path.startsWith("/raw/") ? path : ("/raw" + path));
+            }
+            if (host.equals("paste.c-net.org")) {
+                return "https://paste.c-net.org" + path;
+            }
+            if (host.equals("termbin.com")) {
+                return "https://termbin.com" + path;
+            }
+            if (host.equals("hastebin.com")) {
+                return "https://hastebin.com" + (path.startsWith("/raw/") ? path : ("/raw" + path));
+            }
+            if (host.equals("paste.centos.org")) {
+                if (path.startsWith("/view/raw/")) return "https://paste.centos.org" + path;
+                if (path.startsWith("/view/")) return "https://paste.centos.org/view/raw/" + path.substring(6);
+                return "https://paste.centos.org/view/raw" + path;
+            }
         } catch (Throwable ignored) {
         }
         return null;
@@ -312,13 +338,40 @@ public final class PbClient {
                     || host.equals("privatebin.net")
                     || host.equals("paste.mozilla.org")
                     || host.equals("bin.idrix.fr")
+                    || host.equals("paste.plus")
+                    || host.equals("privatebin.cc")
+                    || host.equals("anonpaste.org")
+                    || host.equals("0bin.ch")
+                    || host.equals("bin.bloat.cat")
+                    || host.equals("bin.0xfc.de")
+                    || host.equals("bin.2255.me")
+                    || host.equals("bin.outv.im")
+                    || host.equals("bin.garbaye.fr")
+                    || host.equals("0g.gg")
+                    || host.equals("0.0g.gg")
+                    || host.equals("03c.de")
+                    || host.equals("paste.utilibre.org")
+                    || host.equals("paste.coalserver.de")
+                    || host.equals("paste.dunkelheit.org")
+                    || host.equals("paste.encrypt.co.il")
+                    || host.equals("privatebin.oxidizer.de")
+                    || host.equals("privatebin.unige.ch")
+                    || host.equals("p.bittenbyt.es")
                     || host.equals("rentry.co")
                     || host.equals("rentry.org")
                     || host.equals("pastebin.com")
                     || host.equals("dpaste.org")
                     || host.equals("dpaste.com")
                     || host.equals("paste.rs")
-                    || host.equals("paste.ee")) {
+                    || host.equals("paste.ee")
+                    || host.equals("pastes.io")
+                    || host.equals("paste.debian.net")
+                    || host.equals("bpa.st")
+                    || host.equals("pastecode.io")
+                    || host.equals("paste.c-net.org")
+                    || host.equals("termbin.com")
+                    || host.equals("hastebin.com")
+                    || host.equals("paste.centos.org")) {
                 return true;
             }
             if (extraHosts != null) {

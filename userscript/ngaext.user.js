@@ -1783,6 +1783,20 @@
         if (p.indexOf('/p/') === 0) return { url: 'https://paste.ee/r/' + p.slice(3), format: 'plaintext', host: h };
         return { url: 'https://paste.ee' + p, format: 'plaintext', host: h };
       }
+      if (h === 'pastes.io' || h === 'bpa.st' || h === 'pastecode.io' || h === 'hastebin.com') {
+        return { url: 'https://' + h + (p.indexOf('/raw/') === 0 ? p : ('/raw' + p)), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.debian.net') {
+        return { url: 'https://paste.debian.net' + (p.indexOf('/plain/') === 0 ? p : ('/plain' + p)), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.c-net.org' || h === 'termbin.com') {
+        return { url: 'https://' + h + p, format: 'plaintext', host: h };
+      }
+      if (h === 'paste.centos.org') {
+        if (p.indexOf('/view/raw/') === 0) return { url: 'https://paste.centos.org' + p, format: 'plaintext', host: h };
+        if (p.indexOf('/view/') === 0) return { url: 'https://paste.centos.org/view/raw/' + p.slice(6), format: 'plaintext', host: h };
+        return { url: 'https://paste.centos.org/view/raw' + p, format: 'plaintext', host: h };
+      }
     } catch (e) {}
     return null;
   }
@@ -1792,10 +1806,15 @@
       var u = new URL(urlStr);
       if (u.protocol !== 'https:') return false;
       var host = u.hostname.toLowerCase();
-      if (host === 'paste.to' || host === 'notes.henr.ee' || host === 'disroot.org' || host.slice(-12) === '.disroot.org' ||
-          host === 'privatebin.net' || host === 'paste.mozilla.org' || host === 'bin.idrix.fr' ||
-          host === 'rentry.co' || host === 'rentry.org' || host === 'pastebin.com' ||
-          host === 'dpaste.org' || host === 'dpaste.com' || host === 'paste.rs' || host === 'paste.ee') {
+      var ALLOWED_SET = [
+        'paste.to','notes.henr.ee','disroot.org','privatebin.net','paste.mozilla.org','bin.idrix.fr',
+        'paste.plus','privatebin.cc','anonpaste.org','0bin.ch','bin.bloat.cat','bin.0xfc.de','bin.2255.me',
+        'bin.outv.im','bin.garbaye.fr','0g.gg','0.0g.gg','03c.de','paste.utilibre.org','paste.coalserver.de',
+        'paste.dunkelheit.org','paste.encrypt.co.il','privatebin.oxidizer.de','privatebin.unige.ch','p.bittenbyt.es',
+        'rentry.co','rentry.org','pastebin.com','dpaste.org','dpaste.com','paste.rs','paste.ee',
+        'pastes.io','paste.debian.net','bpa.st','pastecode.io','paste.c-net.org','termbin.com','hastebin.com','paste.centos.org'
+      ];
+      if (host.slice(-12) === '.disroot.org' || ALLOWED_SET.indexOf(host) >= 0) {
         return true;
       }
       if (Array.isArray(extraHosts)) {
@@ -1924,7 +1943,26 @@
     'privatebin.net',
     'paste.mozilla.org',
     'bin.idrix.fr',
-    'notes.henr.ee'
+    'notes.henr.ee',
+    'paste.plus',
+    'privatebin.cc',
+    'anonpaste.org',
+    '0bin.ch',
+    'bin.bloat.cat',
+    'bin.0xfc.de',
+    'bin.2255.me',
+    'bin.outv.im',
+    'bin.garbaye.fr',
+    '0g.gg',
+    '0.0g.gg',
+    '03c.de',
+    'paste.utilibre.org',
+    'paste.coalserver.de',
+    'paste.dunkelheit.org',
+    'paste.encrypt.co.il',
+    'privatebin.oxidizer.de',
+    'privatebin.unige.ch',
+    'p.bittenbyt.es'
   ];
 
   var callbacks = {};
@@ -2149,7 +2187,7 @@
   }
 
   function hasAnyHostHint(compact, hosts) {
-    if (/dis|pasteto|privatebin|mozilla|idrix|henr/i.test(compact)) return true;
+    if (/dis|pasteto|privatebin|mozilla|idrix|henr|anonpaste|0bin|0g\.gg|0gg|03c|bloat|0xfc|2255|outv|garbaye|utilibre|coalserver|dunkelheit|encrypt|oxidizer|unige|bittenbyt|pasteplus/i.test(compact)) return true;
     var low = compact.toLowerCase();
     for (var i = 0; i < hosts.length; i++) {
       var token = hosts[i].replace(/[^a-z0-9]/g, '');
@@ -2160,12 +2198,12 @@
 
   function findPlainPasteLinks(norm) {
     var out = [], seen = {};
-    var re = /(?:https?:\/\/)?(rentry\.co|rentry\.org|pastebin\.com|dpaste\.org|dpaste\.com|paste\.rs|paste\.ee)\/((?:raw\/|p\/|r\/)?[A-Za-z0-9_-]{3,40})(?:\/raw)?/gi;
+    var re = /(?:https?:\/\/)?(rentry\.co|rentry\.org|pastebin\.com|dpaste\.org|dpaste\.com|paste\.rs|paste\.ee|pastes\.io|paste\.debian\.net|bpa\.st|pastecode\.io|paste\.c-net\.org|termbin\.com|hastebin\.com|paste\.centos\.org)\/((?:view\/raw\/|view\/|plain\/|raw\/|p\/|r\/|s\/)?[A-Za-z0-9_-]{3,40})(?:\/raw)?/gi;
     var m;
     while ((m = re.exec(norm)) !== null) {
       var host = m[1].toLowerCase();
       var path = stripTrailingDate(m[2], 3);
-      if (/^(api|login|signup|register|archive|about|faq|tools|doc|docs|privacy|terms|settings|messages)$/i.test(path)) continue;
+      if (/^(api|login|signup|register|archive|about|faq|tools|doc|docs|privacy|terms|settings|messages|hidden|view)$/i.test(path)) continue;
       var url = 'https://' + host + '/' + path;
       if ((host === 'rentry.co' || host === 'rentry.org') && /\/raw$/i.test(m[0])) url += '/raw';
       if (!seen[url]) {
@@ -2999,7 +3037,7 @@
         '<div class="ngaext-manual-out" style="display:none;"></div>' +
         '<div style="font-size:12px;color:#8B7857;margin-top:8px;">GitHub 仓库</div>' +
         '<a class="ngaext-set-link" href="' + REPO_URL + '" target="_blank" rel="noopener">' + REPO_URL + '</a>' +
-        '<div style="font-size:12px;color:#8B7857;">内置站点：disroot / paste.to / notes.henr.ee / privatebin / rentry / pastebin / dpaste / paste.rs / paste.ee</div>' +
+        '<div style="font-size:12px;color:#8B7857;">内置站点：disroot / notes.henr.ee / paste.plus / privatebin 等 26 个私密节点 + rentry / pastebin / dpaste / pastes.io / hastebin 等 15 个粘贴板</div>' +
         '<div class="ngaext-settings-row"><span>解密缓存</span><span class="ngaext-cache-stat" style="font-size:12px;color:#8B7857;">读取中…</span></div>' +
         '<div class="ngaext-settings-row"><span>夜色模式</span>' +
         '<button class="ngaext-set-btn" data-theme="light" type="button">浅色</button>' +
@@ -3607,14 +3645,14 @@
         if (insideCard(node) || (node.classList && node.classList.contains('ngaext-card'))) continue;
         var txt = node.textContent || '';
         if (txt.length < 16 || txt.length > 20000) continue;
-        if (!/disroot|paste\.to|notes\.henr\.ee|privatebin|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|佛曰|与佛论禅|熊曰|与熊论道|呋|富强|嗷|呜|\\u[0-9a-f]{4}|&#x?[0-9a-f]+;|[\u200B\u200C]{8}|%[0-9a-fA-F]{2}|[.\-]{3}/i.test(txt)) {
+        if (!/disroot|paste\.to|notes\.henr\.ee|privatebin|paste\.plus|anonpaste|0bin\.ch|0g\.gg|03c\.de|bin\.|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|pastes\.io|paste\.debian|bpa\.st|pastecode\.io|paste\.c-net|termbin\.com|hastebin\.com|paste\.centos|佛曰|与佛论禅|熊曰|与熊论道|呋|富强|嗷|呜|\\u[0-9a-f]{4}|&#x?[0-9a-f]+;|[\u200B\u200C]{8}|%[0-9a-fA-F]{2}|[.\-]{3}/i.test(txt)) {
           continue;
         }
         var hasMatchingChild = false;
         var kids = node.children || [];
         for (var ki = 0; ki < kids.length; ki++) {
           var kt = kids[ki].textContent || '';
-          if (kt.length >= 16 && /disroot|paste\.to|notes\.henr\.ee|privatebin|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|佛曰|与佛论禅|熊曰|与熊论道|富强|嗷|呜/i.test(kt)) {
+          if (kt.length >= 16 && /disroot|paste\.to|notes\.henr\.ee|privatebin|paste\.plus|anonpaste|0bin\.ch|0g\.gg|03c\.de|bin\.|rentry\.|pastebin\.|dpaste\.|paste\.rs|paste\.ee|pastes\.io|paste\.debian|bpa\.st|pastecode\.io|paste\.c-net|termbin\.com|hastebin\.com|paste\.centos|佛曰|与佛论禅|熊曰|与熊论道|富强|嗷|呜/i.test(kt)) {
             hasMatchingChild = true;
             break;
           }

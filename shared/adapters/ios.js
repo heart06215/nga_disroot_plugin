@@ -90,6 +90,20 @@
       if (h === 'paste.ee') {
         return { url: 'https://paste.ee' + (p.indexOf('/p/') === 0 ? ('/r/' + p.slice(3)) : p), format: 'plaintext', host: h };
       }
+      if (h === 'pastes.io' || h === 'bpa.st' || h === 'pastecode.io' || h === 'hastebin.com') {
+        return { url: 'https://' + h + (p.indexOf('/raw/') === 0 ? p : ('/raw' + p)), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.debian.net') {
+        return { url: 'https://paste.debian.net' + (p.indexOf('/plain/') === 0 ? p : ('/plain' + p)), format: 'plaintext', host: h };
+      }
+      if (h === 'paste.c-net.org' || h === 'termbin.com') {
+        return { url: 'https://' + h + p, format: 'plaintext', host: h };
+      }
+      if (h === 'paste.centos.org') {
+        if (p.indexOf('/view/raw/') === 0) return { url: 'https://paste.centos.org' + p, format: 'plaintext', host: h };
+        if (p.indexOf('/view/') === 0) return { url: 'https://paste.centos.org/view/raw/' + p.slice(6), format: 'plaintext', host: h };
+        return { url: 'https://paste.centos.org/view/raw' + p, format: 'plaintext', host: h };
+      }
     } catch (e) {}
     return null;
   }

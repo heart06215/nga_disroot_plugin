@@ -326,9 +326,11 @@ async function main() {
   assert(out1 && out1.ok && out1.text === 'Hello PrivateBin v1 SJCL', 'v1 SJCL CCM decrypt failed');
   assert(out1.matchedPassword === 'v1secret', 'v1 matchedPassword missing');
 
-  // 新纯文本粘贴板外链识别
+  // 新纯文本粘贴板外链识别 & 新增公共 PrivateBin 节点
   const plainOut = android._dbg.links(
-    '看这里 https://rentry.co/demo-slug 和 pastebin.com/AbCd1234 还有 dpaste.org/xyz99、dpaste.com/XYZ99、paste.rs/ab12、paste.ee/p/pqrs1'
+    '看这里 https://rentry.co/demo-slug 和 pastebin.com/AbCd1234 还有 dpaste.org/xyz99、dpaste.com/XYZ99、paste.rs/ab12、paste.ee/p/pqrs1 ' +
+    '以及 pastes.io/abc123、paste.debian.net/123456、bpa.st/XYZ12、pastecode.io/s/abc12、paste.c-net.org/Demo1、termbin.com/abcd、hastebin.com/hello123、paste.centos.org/view/abcdef ' +
+    '私密节点 https://paste.plus/?0123456789abcdef#' + '4'.repeat(44) + ' 和 https://anonpaste.org/?fedcba9876543210#' + '5'.repeat(44)
   );
   assert(plainOut.includes('https://rentry.co/demo-slug'), 'rentry.co missing');
   assert(plainOut.includes('https://pastebin.com/AbCd1234'), 'pastebin.com missing');
@@ -336,6 +338,15 @@ async function main() {
   assert(plainOut.includes('https://dpaste.com/XYZ99'), 'dpaste.com missing');
   assert(plainOut.includes('https://paste.rs/ab12'), 'paste.rs missing');
   assert(plainOut.includes('https://paste.ee/p/pqrs1'), 'paste.ee missing');
+  assert(plainOut.includes('https://pastes.io/abc123'), 'pastes.io missing');
+  assert(plainOut.includes('https://paste.debian.net/123456'), 'paste.debian.net missing');
+  assert(plainOut.includes('https://bpa.st/XYZ12'), 'bpa.st missing');
+  assert(plainOut.includes('https://paste.c-net.org/Demo1'), 'paste.c-net.org missing');
+  assert(plainOut.includes('https://termbin.com/abcd'), 'termbin.com missing');
+  assert(plainOut.includes('https://hastebin.com/hello123'), 'hastebin.com missing');
+  assert(plainOut.includes('https://paste.centos.org/view/abcdef'), 'paste.centos.org missing');
+  assert(plainOut.some((u) => u.startsWith('https://paste.plus/?0123456789abcdef#')), 'paste.plus missing');
+  assert(plainOut.some((u) => u.startsWith('https://anonpaste.org/?fedcba9876543210#')), 'anonpaste.org missing');
 
   // 本地特殊密文解码测试（兽音、自定义文言4字、核心价值观、Base64、摩斯、URL、Hex、零宽、ROT13）
   function encodeRoar(str, dict) {
