@@ -1,6 +1,6 @@
 # NGAExt iOS（越狱 tweak，未实机验证）
 
-把 NGA iOS 帖子里的 disroot / paste.to PrivateBin 外链在本地解密，并把正文卡片插到楼层下方。
+把 NGA iOS 帖子里的 PrivateBin（含 disroot 等节点）外链在本地解密，并把正文卡片插到楼层下方。
 
 > 状态：**工程骨架 + 可测试的 PrivateBin 解密核心**。当前环境是 Windows，没有 macOS/Theos/iOS SDK，也没有越狱设备，因此 **Tweak 本身没有编译和实机验证过**。JS 侧的 PrivateBin 解密已在 Node（WebCrypto + DecompressionStream）用真实的 `paste.to` 链接验证通过。
 

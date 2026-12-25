@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         NGA 网页文本转译 (disroot / PrivateBin)
+// @name         NGA 网页文本转译 (PrivateBin)
 // @namespace    https://github.com/heart06215/nga_disroot_plugin
 // @version      0.2.0
-// @description  把 NGA 帖子里的 disroot / paste.to / PrivateBin 外链在本地解密并直接显示在楼层下方（支持 v1/v2、Markdown、永久缓存）
+// @description  把 NGA 帖子里的 PrivateBin（含 disroot 等节点）及常见外链在本地解密并直接显示在楼层下方（支持 v1/v2、Markdown、永久缓存）
 // @author       NGAExt
 // @match        *://bbs.nga.cn/read.php*
 // @match        *://bbs.nga.cn/thread.php*

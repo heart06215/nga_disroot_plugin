@@ -1,6 +1,6 @@
-﻿# NGA 网页文本转译（disroot / PrivateBin）
+﻿# NGA 网页文本转译（PrivateBin）
 
-把 NGA 帖子里那些"点开才能看"的 disroot / PrivateBin 加密外链，**直接解密并把正文显示在评论下方**。不用跳浏览器，不用手动复制密码。
+把 NGA 帖子里那些"点开才能看"的 PrivateBin 加密外链（兼容 disroot、paste.plus、notes.henr.ee 及常见粘贴板），**直接解密并把正文显示在评论下方**。不用跳浏览器，不用手动复制密码。
 
 > 当前版本 **v0.2.0**。个人自用工具，与 NGA 官方无关。请遵守所在地区法律法规与论坛规则。
 
