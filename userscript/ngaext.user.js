@@ -695,18 +695,32 @@
       var bad = 0, cjk = 0, printable = 0;
       for (var i = 0; i < s.length; i++) {
         var c = s.charCodeAt(i);
-        if (c === 0xFFFD || (c < 0x20 && c !== 0x09 && c !== 0x0A && c !== 0x0D)) {
+        if (c === 0xFFFD || (c >= 0xE000 && c <= 0xF8FF) || (c < 0x20 && c !== 0x09 && c !== 0x0A && c !== 0x0D)) {
           bad++;
         } else if (c >= 0x4E00 && c <= 0x9FFF) {
           cjk++; printable++;
-        } else if ((c >= 0x20 && c <= 0x7E) || (c >= 0x3000 && c <= 0x303F) || (c >= 0xFF00 && c <= 0xFFEF)) {
+        } else if ((c >= 0x20 && c <= 0x7E) || (c >= 0x3000 && c <= 0x303F) || (c >= 0xFF00 && c <= 0xFFEF) || c === 0x09 || c === 0x0A || c === 0x0D) {
           printable++;
         }
       }
       if (bad > 0) return false;
+      if (printable / s.length < 0.85) return false;
       if (cjk >= 2) return true;
       if (/https?:\/\/\S+\.\S+/i.test(s)) return true;
       return printable / s.length >= 0.9 && /[A-Za-z]{3,}/.test(s);
+    }
+
+    function readabilityScore(s) {
+      if (!s) return -1;
+      var score = 0;
+      if (/https?:\/\/\S+\.\S+|magnet:\?/i.test(s)) score += 20;
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i);
+        if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c === 0x20) score += 2;
+        else if (c >= 0x4E00 && c <= 0x9FFF) score += 1;
+        else if (c === 0x3002 || c === 0xFF0C || c === 0xFF01 || c === 0xFF1F || c === 0xFF1A) score += 3;
+      }
+      return score;
     }
 
     function bytesToUtf8(bytes) {
@@ -1122,24 +1136,53 @@
       return hits;
     }
 
-    /* ---------- 兽音译者 / 任意 4 字文言变体 ---------- */
+    /* ---------- 兽音译者 / 多变种 / 任意 4 字文言变体 ---------- */
     var PUNCT_RE = /[。，！？；：、（）()【】\[\]「」『』“”‘’"'…—–·,.!?;:\-+=<>\/\\|]/;
+    var KNOWN_BEAST_DICTS = [
+      { dict: ['嗷', '呜', '啊', '~'], name: '兽音译者' },
+      { dict: ['呜', '嗷', '啊', '~'], name: '兽音变体（呜嗷啊~）' },
+      { dict: ['啊', '呜', '呀', '~'], name: '兽音变体（啊呜呀~）' },
+      { dict: ['嗷', '呜', '喵', '~'], name: '喵音变体（嗷呜喵~）' },
+      { dict: ['喵', '呜', '啊', '~'], name: '喵音变体（喵呜啊~）' },
+      { dict: ['呜', '喵', '啊', '~'], name: '喵音变体（呜喵啊~）' },
+      { dict: ['嘤', '呜', '啊', '~'], name: '兽音变体（嘤呜啊~）' },
+      { dict: ['汪', '呜', '啊', '~'], name: '犬音变体（汪呜啊~）' },
+      { dict: ['哼', '啊', '哦', '~'], name: '兽音变体（哼啊哦~）' },
+      { dict: ['咕', '嘎', '呱', '咯'], name: '兽音变体（咕嘎呱咯）' },
+      { dict: ['之', '乎', '者', '也'], name: '4字文言（之乎者也）' },
+      { dict: ['天', '地', '玄', '黄'], name: '4字文言（天地玄黄）' }
+    ];
 
-    function decodeRoarSegment(seg) {
-      var s = seg.replace(/\s+/g, '');
-      if (s.length < 12 || (s.length - 4) % 8 !== 0) return null;
-      // 标准格式：head = [d3, d1, d0], tail = [d2]
-      var d0 = s.charAt(2), d1 = s.charAt(1), d2 = s.charAt(s.length - 1), d3 = s.charAt(0);
+    function normalizeRoarText(s) {
+      return String(s || '')
+        .replace(/^\s*(?:兽音|兽语|喵音|喵语|犬音|狗音|猪音|咆哮体)\s*[:：]\s*/, '')
+        .replace(/[～〜∼]/g, '~')
+        .replace(/\s+/g, '');
+    }
+
+    function isKnownBeastDict(d0, d1, d2, d3) {
+      for (var i = 0; i < KNOWN_BEAST_DICTS.length; i++) {
+        var kd = KNOWN_BEAST_DICTS[i].dict;
+        if (kd[0] === d0 && kd[1] === d1 && kd[2] === d2 && kd[3] === d3) return KNOWN_BEAST_DICTS[i].name;
+      }
+      return '';
+    }
+
+    function isDefaultBeastTuple(d0, d1, d2, d3) {
+      return d0 === '嗷' && d1 === '呜' && d2 === '啊' && d3 === '~';
+    }
+
+    function decodeRoarBody(body, d0, d1, d2, d3, useOffset, strictBalance) {
+      if (!body || body.length < 8 || body.length % 8 !== 0) return null;
       if (d0 === d1 || d0 === d2 || d0 === d3 || d1 === d2 || d1 === d3 || d2 === d3) return null;
-      var isDefaultBeast = (d0 === '嗷' && d1 === '呜' && d2 === '啊' && d3 === '~');
-      // 非默认兽音变体：禁止标点混入字母表、提高最短长度门槛，防止“哈哈哈哈……”误判
-      if (!isDefaultBeast) {
-        if (s.length < 20) return null;
+      var knownName = isKnownBeastDict(d0, d1, d2, d3);
+      var isDefault = isDefaultBeastTuple(d0, d1, d2, d3);
+      if (!isDefault && !knownName) {
+        if (body.length < 16) return null;
         if (PUNCT_RE.test(d0) || PUNCT_RE.test(d1) || PUNCT_RE.test(d2) || PUNCT_RE.test(d3)) return null;
       }
       var map = {};
       map[d0] = 0; map[d1] = 1; map[d2] = 2; map[d3] = 3;
-      var body = s.slice(3, s.length - 1);
       var counts = [0, 0, 0, 0];
       var out = '';
       var hexBuf = [];
@@ -1149,7 +1192,7 @@
         counts[a]++; counts[b]++;
         var k = (a << 2) | b;
         var pos = (i >>> 1) % 16;
-        var nib = (k - pos + 16) % 16;
+        var nib = useOffset ? ((k - pos + 16) % 16) : k;
         hexBuf.push(nib);
         if (hexBuf.length === 4) {
           var code = (hexBuf[0] << 12) | (hexBuf[1] << 8) | (hexBuf[2] << 4) | hexBuf[3];
@@ -1158,32 +1201,122 @@
           out += String.fromCharCode(code);
         }
       }
-      // 非默认变体要求 4 个字母分布均衡，过滤连续叠字（如“哈哈哈哈……”）
-      if (!isDefaultBeast) {
+      if (strictBalance && !isDefault) {
         var total = body.length;
         for (var ci = 0; ci < 4; ci++) {
           if (counts[ci] === 0 || counts[ci] / total > 0.55) return null;
         }
       }
       if (!out || !isReadableText(out)) return null;
-      return {
-        label: isDefaultBeast ? '兽音译者解码' : ('4字变体解码（' + d0 + d1 + d2 + d3 + '）'),
-        text: out
-      };
+      return out;
+    }
+
+    function permute4(arr) {
+      var res = [];
+      function go(cur, rest) {
+        if (rest.length === 0) { res.push(cur); return; }
+        for (var i = 0; i < rest.length; i++) {
+          go(cur.concat([rest[i]]), rest.slice(0, i).concat(rest.slice(i + 1)));
+        }
+      }
+      go([], arr);
+      return res;
+    }
+
+    function decodeRoarSegment(seg, allowPermute) {
+      var s = normalizeRoarText(seg);
+      var cands = [];
+      function pushCand(text, label, bonus) {
+        if (text) cands.push({ label: label, text: text, score: readabilityScore(text) + (bonus || 0) });
+      }
+      // 1) 标准带头尾格式：head = [d3, d1, d0], tail = [d2]
+      if (s.length >= 12 && (s.length - 4) % 8 === 0) {
+        var d0 = s.charAt(2), d1 = s.charAt(1), d2 = s.charAt(s.length - 1), d3 = s.charAt(0);
+        var body = s.slice(3, s.length - 1);
+        var kn = isKnownBeastDict(d0, d1, d2, d3);
+        var std = decodeRoarBody(body, d0, d1, d2, d3, true, true);
+        if (std) {
+          pushCand(std, isDefaultBeastTuple(d0, d1, d2, d3) ? '兽音译者解码'
+            : (kn ? (kn + '解码') : ('4字变体解码（' + d0 + d1 + d2 + d3 + '）')), 1);
+        }
+        // 2) 无位移偏移简化变体（同一头尾格式，nib = k）
+        var noOff = decodeRoarBody(body, d0, d1, d2, d3, false, true);
+        if (noOff) {
+          pushCand(noOff, (kn ? kn : ('4字变体（' + d0 + d1 + d2 + d3 + '）')) + '解码（无位移）', 0);
+        }
+        // 3) 顺序头尾变体：head = [d0, d1, d2], tail = [d3]
+        var s0 = s.charAt(0), s1 = s.charAt(1), s2 = s.charAt(2), s3 = s.charAt(s.length - 1);
+        var kn3 = isKnownBeastDict(s0, s1, s2, s3);
+        var seq1 = decodeRoarBody(body, s0, s1, s2, s3, true, true);
+        if (seq1) pushCand(seq1, (kn3 ? kn3 : ('4字变体（' + s0 + s1 + s2 + s3 + '）')) + '解码', 0);
+        var seq2 = decodeRoarBody(body, s0, s1, s2, s3, false, true);
+        if (seq2) pushCand(seq2, (kn3 ? kn3 : ('4字变体（' + s0 + s1 + s2 + s3 + '）')) + '解码（无位移）', 0);
+      }
+
+      if (cands.length > 0) {
+        cands.sort(function (a, b) { return b.score - a.score; });
+        return { label: cands[0].label, text: cands[0].text };
+      }
+
+      // 4) 无头尾已知兽音字典（length % 8 === 0）
+      if (s.length >= 8 && s.length % 8 === 0) {
+        for (var ki = 0; ki < KNOWN_BEAST_DICTS.length; ki++) {
+          var kd = KNOWN_BEAST_DICTS[ki].dict;
+          var kh1 = decodeRoarBody(s, kd[0], kd[1], kd[2], kd[3], true, false);
+          if (kh1) pushCand(kh1, KNOWN_BEAST_DICTS[ki].name + '解码（无头尾）', 1);
+          var kh2 = decodeRoarBody(s, kd[0], kd[1], kd[2], kd[3], false, false);
+          if (kh2) pushCand(kh2, KNOWN_BEAST_DICTS[ki].name + '解码（无头尾/无位移）', 0);
+        }
+        if (cands.length > 0) {
+          cands.sort(function (a, b) { return b.score - a.score; });
+          return { label: cands[0].label, text: cands[0].text };
+        }
+      }
+
+      // 5) 手动解码模式：遍历 4 唯一字符全部 24 种排列（支持带头尾 & 无头尾）
+      if (allowPermute) {
+        var uniqChars = [];
+        var seenC = {};
+        for (var ui = 0; ui < s.length; ui++) {
+          var uc = s.charAt(ui);
+          if (!seenC[uc]) { seenC[uc] = true; uniqChars.push(uc); }
+        }
+        if (uniqChars.length === 4) {
+          var bodies = [];
+          if (s.length >= 12 && (s.length - 4) % 8 === 0) bodies.push(s.slice(3, s.length - 1));
+          if (s.length >= 8 && s.length % 8 === 0) bodies.push(s);
+          var perms = permute4(uniqChars);
+          for (var bi = 0; bi < bodies.length; bi++) {
+            for (var pi = 0; pi < perms.length; pi++) {
+              var pm = perms[pi];
+              var p1 = decodeRoarBody(bodies[bi], pm[0], pm[1], pm[2], pm[3], true, false);
+              if (p1 && hasCjk(p1)) return { label: '兽音排列穷举解码（' + pm.join('') + '）', text: p1 };
+              var p2 = decodeRoarBody(bodies[bi], pm[0], pm[1], pm[2], pm[3], false, false);
+              if (p2 && hasCjk(p2)) return { label: '兽音排列穷举解码（' + pm.join('') + '/无位移）', text: p2 };
+            }
+          }
+        }
+      }
+      return null;
     }
 
     function findRoar(text) {
       var hits = [];
-      var cleaned = String(text || '');
-      // 先找完整 4 字符构成的连续段落（允许段内含空格/换行，如“~呜嗷...啊”）
+      var cleaned = String(text || '').replace(/[～〜∼]/g, '~');
+      // 0) 先尝试整段（合并多行换行后的纯兽音密文）
+      var wholeBlock = decodeRoarSegment(cleaned, false);
+      if (wholeBlock) return [wholeBlock];
+
+      // 1) 按行扫描（支持行内带前缀、尾部句号及多段连续 4 字符区间）
       var lines = cleaned.split(/[\r\n]+/);
       for (var li = 0; li < lines.length; li++) {
-        var line = lines[li].trim();
-        var whole = decodeRoarSegment(line);
+        var line = lines[li].trim().replace(/^\s*(?:兽音|兽语|喵音|喵语|犬音|狗音|猪音|咆哮体)\s*[:：]\s*/, '');
+        var trimmed = line.replace(/[。！!？?，,]+$/, '');
+        var whole = decodeRoarSegment(trimmed, false);
         if (whole) { hits.push(whole); continue; }
-        // 在一行内滑动查找纯 4 不同字符连续区间（长度 >= 12）
+        // 在一行内滑动查找纯 4 不同字符连续区间（长度 >= 8，兼容无头尾已知字典与带头尾标准格式）
         var i = 0;
-        while (i + 12 <= line.length) {
+        while (i + 8 <= line.length) {
           var set = {}, uniq = 0, j = i;
           while (j < line.length) {
             var ch = line.charAt(j);
@@ -1194,17 +1327,28 @@
             }
             j++;
           }
-          if (uniq === 4 && j - i >= 12) {
-            var cand = line.slice(i, j).replace(/\s+/g, '');
-            // 对齐到 (len - 4) % 8 === 0
-            var rem = (cand.length - 4) % 8;
-            if (rem !== 0 && cand.length - rem >= 12) cand = cand.slice(0, cand.length - rem);
-            var dec = decodeRoarSegment(cand);
-            if (dec) {
-              hits.push(dec);
-              i = j;
-              continue;
+          if (uniq === 4 && j - i >= 8) {
+            var rawCand = line.slice(i, j).replace(/\s+/g, '');
+            var cands = [];
+            if (rawCand.length >= 12) {
+              var rem = (rawCand.length - 4) % 8;
+              cands.push(rem !== 0 && rawCand.length - rem >= 12 ? rawCand.slice(0, rawCand.length - rem) : rawCand);
             }
+            if (rawCand.length >= 8) {
+              var rem8 = rawCand.length % 8;
+              if (rem8 === 0) cands.push(rawCand);
+            }
+            var found = false;
+            for (var ci = 0; ci < cands.length; ci++) {
+              var dec = decodeRoarSegment(cands[ci], false);
+              if (dec) {
+                hits.push(dec);
+                i = j;
+                found = true;
+                break;
+              }
+            }
+            if (found) continue;
           }
           i++;
         }
@@ -1516,7 +1660,7 @@
       if (b64) return { label: 'Base64 解码', text: b64 };
       var b32 = decodeBase32Str(text);
       if (b32) return { label: 'Base32 解码', text: b32 };
-      var r = decodeRoarSegment(text);
+      var r = decodeRoarSegment(text, true);
       if (r) return r;
       if (/^[ -~]+$/.test(text) && /[A-Za-z]{4,}/.test(text)) {
         for (var sh = 1; sh < 26; sh++) {

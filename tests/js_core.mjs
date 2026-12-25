@@ -362,6 +362,42 @@ async function main() {
   const laughHits = dec.scanLocalCiphers(laughFp);
   assert(laughHits.length === 0, 'false positive on laugh spam: ' + JSON.stringify(laughHits));
 
+  // 兽音多变种测试：全角波浪号、多行换行、顺序头尾、无位移偏移、无头尾已知字典、手动 24 排列穷举
+  function encodeRoarVariant(str, dict, opts) {
+    let hex = '';
+    for (let i = 0; i < str.length; i++) hex += str.charCodeAt(i).toString(16).padStart(4, '0');
+    let body = '';
+    for (let i = 0; i < hex.length; i++) {
+      const k = opts && opts.noOffset ? parseInt(hex[i], 16) : (parseInt(hex[i], 16) + (i % 16)) % 16;
+      body += dict[k >> 2] + dict[k & 3];
+    }
+    if (opts && opts.headerless) return body;
+    if (opts && opts.seqHeader) return dict[0] + dict[1] + dict[2] + body + dict[3];
+    return dict[3] + dict[1] + dict[0] + body + dict[2];
+  }
+  const beastFull = beast.replace(/~/g, '～');
+  assert(dec.scanLocalCiphers(beastFull).some((h) => h.text === '测试兽音'), 'fullwidth tilde beast failed');
+
+  const beastWrap = beast.slice(0, 10) + '\n' + beast.slice(10, 22) + '\n' + beast.slice(22);
+  assert(dec.scanLocalCiphers(beastWrap).some((h) => h.text === '测试兽音'), 'multiline beast failed');
+
+  const beastNoOff = encodeRoarVariant('测试无位移', ['嗷', '呜', '啊', '~'], { noOffset: true });
+  assert(dec.scanLocalCiphers(beastNoOff).some((h) => h.text === '测试无位移'), 'no-offset beast failed');
+
+  const beastSeq = encodeRoarVariant('喵呜顺序头尾', ['喵', '呜', '啊', '~'], { seqHeader: true });
+  assert(dec.scanLocalCiphers(beastSeq).some((h) => h.text === '喵呜顺序头尾'), 'seq-header beast failed');
+
+  const beastNoHead = encodeRoarVariant('无头尾兽音', ['嗷', '呜', '啊', '~'], { headerless: true });
+  assert(dec.scanLocalCiphers(beastNoHead).some((h) => h.text === '无头尾兽音'), 'headerless beast failed');
+
+  const meowNoHead = encodeRoarVariant('喵语无头尾', ['喵', '呜', '啊', '~'], { headerless: true });
+  assert(dec.scanLocalCiphers(meowNoHead).some((h) => h.text === '喵语无头尾'), 'headerless meow failed');
+
+  // 任意乱序自定义 4 字（手动解码穷举 24 排列）
+  const customNoHead = encodeRoarVariant('穷举乱序测试', ['甲', '乙', '丙', '丁'], { headerless: true });
+  const permHit = dec.decodeManual(customNoHead);
+  assert(permHit && permHit.text === '穷举乱序测试', '24-perm manual beast decode failed: ' + JSON.stringify(permHit));
+
   const cvWords = '富强民主文明和谐自由平等公正法治爱国敬业诚信友善';
   const cvHex = Buffer.from('你好世界', 'utf8').toString('hex');
   let cvDuo = [];
